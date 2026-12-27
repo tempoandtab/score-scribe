@@ -62,6 +62,17 @@
   .unk canvas { border: 1px solid var(--line); border-radius: 8px; background: #fff;
                 width: 132px; height: 99px; }
   .unk .cap { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.35; }
+  .field input[type="text"] { font-size: 15px; padding: 8px 10px; border: 1px solid var(--line);
+                  border-radius: 8px; background: #fff; width: 100%; }
+  .hint { font-size: 13px; color: var(--muted); }
+  .notetool:disabled { opacity: .45; cursor: not-allowed; }
+  #noteStatus { font-size: 14px; color: var(--muted); margin: 10px 0 0; min-height: 20px; }
+  #notationDiv .pb-selected, #notationDiv .pb-selected path, #notationDiv .pb-selected ellipse {
+    fill: #c0392b !important; stroke: #c0392b !important; }
+  textarea#abcEditor { width: 100%; min-height: 130px; margin-top: 10px;
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px;
+    padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+  details summary { cursor: pointer; font-weight: 600; }
   .hidden { display: none; }
   footer { color: var(--muted); font-size: 12.5px; text-align: center; padding: 8px 18px 26px; }
 </style>
@@ -124,6 +135,41 @@
     <h2>2. Your part, written out neatly</h2>
     <div id="notationDiv"></div>
     <div id="noteSummary"></div>
+  </section>
+
+  <section class="card hidden" id="editorCard">
+    <h2>3. Fix it up</h2>
+    <div class="row" style="margin-top:2px">
+      <div class="field" style="flex:2 1 260px">
+        <label for="titleInput">Title</label>
+        <input id="titleInput" type="text" placeholder="e.g. Hot Cross Buns">
+      </div>
+      <div class="field" style="flex:1 1 180px">
+        <label for="composerInput">Composer</label>
+        <input id="composerInput" type="text" placeholder="e.g. Traditional">
+      </div>
+    </div>
+    <div class="row">
+      <strong>Note Editor</strong>
+      <span class="hint">Tap a note in the score to select it, then nudge it. Arrow keys work too: &uarr; / &darr; step the pitch, &larr; / &rarr; hop to the next note.</span>
+    </div>
+    <div class="row">
+      <button id="prevNoteBtn" class="ghost notetool" type="button">&#9664; Prev Note</button>
+      <button id="nextNoteBtn" class="ghost notetool" type="button">Next Note &#9654;</button>
+      <button id="stepDownBtn" class="ghost notetool" type="button">&#9660; Step Down</button>
+      <button id="stepUpBtn" class="ghost notetool" type="button">&#9650; Step Up</button>
+      <button id="octDownBtn" class="ghost notetool" type="button">Octave &#9660;</button>
+      <button id="octUpBtn" class="ghost notetool" type="button">Octave &#9650;</button>
+      <button id="lenDoubleBtn" class="ghost notetool" type="button">Length &times;2</button>
+      <button id="lenHalfBtn" class="ghost notetool" type="button">Length &divide;2</button>
+      <button id="restBtn" class="ghost notetool" type="button">Replace with Rest</button>
+    </div>
+    <p id="noteStatus">Tap a note in the score to select it.</p>
+    <details id="editorDetails" style="margin-top:14px">
+      <summary>Quick-Fix ABC Editor</summary>
+      <p class="hint">Fix a misread note here — the score above re-renders as you type.</p>
+      <textarea id="abcEditor" spellcheck="false"></textarea>
+    </details>
   </section>
 
   <section class="card hidden" id="unknownsCard">
@@ -1102,7 +1148,15 @@ const els = {
   previewWrap: $("previewWrap"), previewImg: $("previewImg"),
   resultsCard: $("resultsCard"), notationDiv: $("notationDiv"),
   noteSummary: $("noteSummary"), unknownsCard: $("unknownsCard"),
-  unknownsStrip: $("unknownsStrip")
+  unknownsStrip: $("unknownsStrip"),
+  editorCard: $("editorCard"), titleInput: $("titleInput"),
+  composerInput: $("composerInput"), editor: $("abcEditor"),
+  noteStatus: $("noteStatus"),
+  prevNoteBtn: $("prevNoteBtn"), nextNoteBtn: $("nextNoteBtn"),
+  stepDownBtn: $("stepDownBtn"), stepUpBtn: $("stepUpBtn"),
+  octDownBtn: $("octDownBtn"), octUpBtn: $("octUpBtn"),
+  lenDoubleBtn: $("lenDoubleBtn"), lenHalfBtn: $("lenHalfBtn"),
+  restBtn: $("restBtn")
 };
 let pageCanvas = null;   // offscreen canvas holding the loaded page
 let pageKind = null;     // 'image' | 'pdf' | 'sample'
@@ -1214,11 +1268,20 @@ function notesToAbc(result, clef, timeSig) {
       measure.forEach((n, i) => {
         const tok = abcPitch(n.pitch) + ABC_DUR[n.duration];
         const len = ABC_LEN[n.duration];
-        const isShort = len < 1;
-        const prev = measure[i - 1];
-        const crossesBeat = isShort && Math.floor(pos) !== Math.floor(pos + len - 1e-9) &&
-                            (pos % 1) + len > 1;
-        if (i > 0 && (!isShort || !prev || ABC_LEN[prev.duration] >= 1 || crossesBeat)) s += " ";
+        // Beaming law (settled): a beam group of eighth-and-shorter notes may
+        // span at most 2 beats and may not cross a 2-beat window boundary on
+        // the measure's beat grid — in 4/4: beats 1–2 and 3–4; in 3/4: beats
+        // 1–2, then beat 3 alone. In ABC, notes written without spaces beam
+        // together, so a space is inserted wherever a group must break.
+        // Quarters and longer always break beams.
+        let spaceBefore = i > 0;
+        if (i > 0 && len < 1 && ABC_LEN[measure[i - 1].duration] < 1) {
+          const prevPos = pos - ABC_LEN[measure[i - 1].duration];
+          const win = p => Math.floor(p / 2);
+          const straddles = win(pos) !== win(pos + len - 1e-9);
+          spaceBefore = straddles || win(prevPos) !== win(pos);
+        }
+        if (spaceBefore) s += " ";
         s += tok;
         pos += len;
       });
@@ -1227,6 +1290,308 @@ function notesToAbc(result, clef, timeSig) {
     lines.push(parts.join(" | ") + " |]");
   }
   return lines.join("\n");
+}
+
+/* ---------- score state + ABC helpers (ported from Snap and Transpose) ---------- */
+let currentAbc = null;     // the ABC exactly as displayed — the single source of truth
+let selectedNote = null;   // { start, end, kind } into currentAbc
+
+const KEYS = [
+  // name, accidental count (+ sharps / - flats)
+  ["C", 0], ["G", 1], ["D", 2], ["A", 3], ["E", 4], ["B", 5], ["F#", 6],
+  ["F", -1], ["Bb", -2], ["Eb", -3], ["Ab", -4], ["Db", -5], ["Gb", -6],
+];
+const SHARP_NAMES = ["C","^C","D","^D","E","F","^F","G","^G","A","^A","B"];
+const FLAT_NAMES  = ["C","_D","D","_E","E","F","_G","G","_A","A","_B","B"];
+const LETTER_PC = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 };
+
+function parseAbc(abc) {
+  const header = {}; const bodyLines = [];
+  for (const line of abc.split(/\r?\n/)) {
+    const m = line.match(/^([A-Za-z]):\s*(.*)$/);
+    if (m && bodyLines.length === 0) header[m[1]] = m[2].trim();
+    else if (line.trim()) bodyLines.push(line);
+  }
+  return { header, body: bodyLines.join("\n") };
+}
+function parseKeyField(kField) {
+  const s = (kField || "C").trim();
+  const clefM = s.match(/clef=(\w+)/i);
+  const keyM = s.match(/^([A-G][#b]?)/);
+  const minor = /^[A-G][#b]?\s*m/i.test(s);
+  return { key: keyM ? keyM[1] : "C", clef: clefM ? clefM[1].toLowerCase() : "treble", minor };
+}
+function midiToAbc(midi, preferFlats) {
+  const pc = ((midi % 12) + 12) % 12;
+  const name = (preferFlats ? FLAT_NAMES : SHARP_NAMES)[pc];
+  const accidental = name.startsWith("^") || name.startsWith("_") ? name[0] : "";
+  const letter = name.replace(/[\^_]/, "");
+  // ABC: uppercase letter = octave 4 (middle C = C, MIDI 60); lowercase = octave 5.
+  let octave = Math.floor(midi / 12) - 1; // MIDI 60 -> 4
+  let outLetter, marks = "";
+  if (octave >= 5) { outLetter = letter.toLowerCase(); marks = "'".repeat(octave - 5); }
+  else { outLetter = letter; marks = ",".repeat(4 - octave); }
+  return accidental + outLetter + marks;
+}
+
+/* ---------- Title / Composer fields (friendly front end for the T:/C: headers) ---------- */
+function setHeaderField(abc, field, value) {
+  const lines = abc.split(/\r?\n/);
+  let headEnd = 0;
+  while (headEnd < lines.length && /^[A-Za-z]:/.test(lines[headEnd])) headEnd++;
+  const head = lines.slice(0, headEnd);
+  const idx = head.findIndex((l) => l.startsWith(field + ":"));
+  if (value) {
+    if (idx >= 0) head[idx] = `${field}: ${value}`;
+    else {
+      // Insert in ABC order: T: after X:, C: after T: (else after X:).
+      let after = field === "C" ? head.findIndex((l) => l.startsWith("T:")) : -1;
+      if (after < 0) after = head.findIndex((l) => l.startsWith("X:"));
+      head.splice(after + 1, 0, `${field}: ${value}`);
+    }
+  } else if (idx >= 0) head.splice(idx, 1);
+  return [...head, ...lines.slice(headEnd)].join("\n");
+}
+function syncMetaFields() {
+  if (currentAbc == null) { els.titleInput.value = ""; els.composerInput.value = ""; return; }
+  const { header } = parseAbc(currentAbc);
+  els.titleInput.value = header.T || "";
+  els.composerInput.value = header.C || "";
+}
+function onMetaInput() {
+  if (currentAbc == null) return;
+  currentAbc = setHeaderField(currentAbc, "T", els.titleInput.value.trim());
+  currentAbc = setHeaderField(currentAbc, "C", els.composerInput.value.trim());
+  els.editor.value = currentAbc;
+  renderScore();
+}
+els.titleInput.addEventListener("input", onMetaInput);
+els.composerInput.addEventListener("input", onMetaInput);
+
+/* ---------- Quick-Fix ABC editor ---------- */
+els.editor.addEventListener("input", () => {
+  currentAbc = els.editor.value;
+  selectedNote = null;
+  syncMetaFields();
+  renderScore();
+  updateNoteTools();
+});
+
+/* ---------- Note Editor: tap a note in the rendered score and nudge it ----------
+   PartBinder has no transposition layer, so edits modify the displayed ABC
+   directly (Snap and Transpose's "bake the transposition" step doesn't apply). */
+const NOTE_TOKEN_RE = /^([_^=]{0,2})([A-Ga-g])([',]*)([\d/]*)$/;
+const REST_TOKEN_RE = /^z([\d/]*)$/;
+
+function onScoreClick(abcElem, tuneNumber, classes, analysis, drag, mouseEvent) {
+  if (!abcElem || (abcElem.type !== "note" && abcElem.type !== "rest")) return;
+  selectedNote = { start: abcElem.startChar, end: abcElem.endChar, kind: abcElem.type };
+  document.querySelectorAll("#notationDiv .pb-selected").forEach((n) => n.classList.remove("pb-selected"));
+  try {
+    const el = abcElem.el || (mouseEvent && mouseEvent.target && mouseEvent.target.closest ? mouseEvent.target.closest("g") : null);
+    if (el && el.classList) el.classList.add("pb-selected");
+  } catch { /* highlight is a nicety; the status line still names the note */ }
+  updateNoteTools();
+}
+
+function bodyStartIndex(abc) {
+  const m = abc.match(/^K:.*$/m);
+  return m ? m.index + m[0].length + 1 : 0;
+}
+function currentPreferFlats() {
+  const { header } = parseAbc(currentAbc);
+  const k = parseKeyField(header.K);
+  return (KEYS.find(([n]) => n === k.key) || [null, 0])[1] < 0;
+}
+function tokenMidi(m) {
+  let pc = LETTER_PC[m[2].toUpperCase()];
+  if (m[1] === "^") pc += 1; else if (m[1] === "_") pc -= 1;
+  else if (m[1] === "^^") pc += 2; else if (m[1] === "__") pc -= 2;
+  let octave = m[2] === m[2].toUpperCase() ? 4 : 5;
+  for (const ch of m[3]) octave += ch === "'" ? 1 : -1;
+  return (octave + 1) * 12 + pc;
+}
+function describeSelected() {
+  const token = currentAbc.slice(selectedNote.start, selectedNote.end);
+  // bar number within the note's own staff line
+  const lineStart = currentAbc.lastIndexOf("\n", selectedNote.start - 1);
+  const from = Math.max(bodyStartIndex(currentAbc), lineStart + 1);
+  const bar = (currentAbc.slice(from, selectedNote.start).match(/\|/g) || []).length + 1;
+  if (selectedNote.kind === "rest") return `Selected: rest, bar ${bar}`;
+  const m = token.match(NOTE_TOKEN_RE);
+  if (!m) return "Selected note";
+  const midi = tokenMidi(m);
+  const names = currentPreferFlats() ? FLAT_NAMES : SHARP_NAMES;
+  const pretty = names[((midi % 12) + 12) % 12].replace("^", "♯").replace("_", "♭");
+  return `Selected: ${pretty}${Math.floor(midi / 12) - 1}, bar ${bar}`;
+}
+function updateNoteTools() {
+  const has = !!selectedNote;
+  const isNote = has && selectedNote.kind === "note";
+  els.prevNoteBtn.disabled = !has;
+  els.nextNoteBtn.disabled = !has;
+  els.stepDownBtn.disabled = !isNote;
+  els.stepUpBtn.disabled = !isNote;
+  els.octDownBtn.disabled = !isNote;
+  els.octUpBtn.disabled = !isNote;
+  els.lenDoubleBtn.disabled = !has;
+  els.lenHalfBtn.disabled = !has;
+  els.restBtn.disabled = !isNote;
+  els.noteStatus.textContent = has ? describeSelected() : "Tap a note in the score to select it.";
+}
+
+function replaceSelected(newToken) {
+  const { start, end, kind } = selectedNote;
+  currentAbc = currentAbc.slice(0, start) + newToken + currentAbc.slice(end);
+  els.editor.value = currentAbc;
+  selectedNote = { start, end: start + newToken.length, kind };
+  renderScore();
+  updateNoteTools();
+}
+function stepSelected(delta) {
+  if (!selectedNote || selectedNote.kind !== "note") return;
+  const token = currentAbc.slice(selectedNote.start, selectedNote.end);
+  const m = token.match(NOTE_TOKEN_RE);
+  if (!m) return;
+  const newToken = midiToAbc(tokenMidi(m) + delta, currentPreferFlats()) + m[4];
+  replaceSelected(newToken);
+}
+function parseLen(s) {
+  if (!s) return [1, 1];
+  if (s === "/") return [1, 2];
+  const m = s.match(/^(\d+)?\/(\d+)$/);
+  if (m) return [parseInt(m[1] || "1", 10), parseInt(m[2], 10)];
+  return [parseInt(s, 10) || 1, 1];
+}
+function formatLen([n, d]) {
+  let g = 1;
+  for (let i = Math.min(n, d); i > 1; i--) { if (n % i === 0 && d % i === 0) { g = i; break; } }
+  n /= g; d /= g;
+  if (n === 1 && d === 1) return "";
+  if (d === 1) return String(n);
+  if (n === 1) return "/" + d;
+  return `${n}/${d}`;
+}
+function scaleLenSelected(factor) {
+  if (!selectedNote) return;
+  const token = currentAbc.slice(selectedNote.start, selectedNote.end);
+  const m = token.match(NOTE_TOKEN_RE) || token.match(REST_TOKEN_RE);
+  if (!m) return;
+  const lenStr = selectedNote.kind === "note" ? m[4] : m[1];
+  const [n, d] = parseLen(lenStr);
+  const scaled = factor === 2 ? [n * 2, d] : [n, d * 2];
+  const value = scaled[0] / scaled[1];
+  if (value > 8 || value < 1 / 8) return; // keep lengths sane: /8 .. 8 units
+  const head = token.slice(0, token.length - lenStr.length);
+  replaceSelected(head + formatLen(scaled));
+}
+function restSelected() {
+  if (!selectedNote || selectedNote.kind !== "note") return;
+  const token = currentAbc.slice(selectedNote.start, selectedNote.end);
+  const m = token.match(NOTE_TOKEN_RE);
+  if (!m) return;
+  const { start, end } = selectedNote;
+  const newToken = "z" + m[4];
+  currentAbc = currentAbc.slice(0, start) + newToken + currentAbc.slice(end);
+  els.editor.value = currentAbc;
+  selectedNote = { start, end: start + newToken.length, kind: "rest" };
+  renderScore();
+  updateNoteTools();
+}
+function bodyTokens() {
+  const start0 = bodyStartIndex(currentAbc);
+  const body = currentAbc.slice(start0);
+  const out = [];
+  const re = /([_^=]{0,2}[A-Ga-g][',]*[\d/]*|z[\d/]*)/g;
+  let mm;
+  while ((mm = re.exec(body)) !== null) {
+    out.push({ start: start0 + mm.index, end: start0 + mm.index + mm[0].length, kind: mm[0].startsWith("z") ? "rest" : "note" });
+  }
+  return out;
+}
+function selectAdjacent(dir) {
+  const tokens = bodyTokens();
+  if (!tokens.length) return;
+  let idx = tokens.findIndex((t) => selectedNote && t.start === selectedNote.start);
+  if (idx < 0) idx = dir > 0 ? -1 : tokens.length;
+  const next = tokens[idx + dir];
+  if (!next) return;
+  selectedNote = next;
+  updateNoteTools();
+}
+els.prevNoteBtn.addEventListener("click", () => selectAdjacent(-1));
+els.nextNoteBtn.addEventListener("click", () => selectAdjacent(1));
+els.stepDownBtn.addEventListener("click", () => stepSelected(-1));
+els.stepUpBtn.addEventListener("click", () => stepSelected(1));
+els.octDownBtn.addEventListener("click", () => stepSelected(-12));
+els.octUpBtn.addEventListener("click", () => stepSelected(12));
+els.lenDoubleBtn.addEventListener("click", () => scaleLenSelected(2));
+els.lenHalfBtn.addEventListener("click", () => scaleLenSelected(0.5));
+els.restBtn.addEventListener("click", restSelected);
+document.addEventListener("keydown", (e) => {
+  if (!selectedNote) return;
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+  if (e.key === "ArrowUp") { e.preventDefault(); stepSelected(1); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); stepSelected(-1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); selectAdjacent(1); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); selectAdjacent(-1); }
+});
+
+/* ---------- per-measure note list, regenerated from the ABC on each render ---------- */
+const ABC_LEN_NAME = [[4, "whole"], [2, "half"], [1, "quarter"], [0.5, "eighth"], [0.25, "sixteenth"]];
+function lenName(units) { // units in quarter-note beats (the L:1/4 unit)
+  for (const [v, name] of ABC_LEN_NAME) if (Math.abs(units - v) < 1e-9) return name;
+  return units + "-beat";
+}
+function tokenPitchName(m) {
+  let octave = m[2] === m[2].toUpperCase() ? 4 : 5;
+  for (const ch of m[3]) octave += ch === "'" ? 1 : -1;
+  const acc = m[1] === "^" ? "#" : m[1] === "_" ? "b" : m[1] === "^^" ? "##" : m[1] === "__" ? "bb" : "";
+  return m[2].toUpperCase() + acc + octave;
+}
+function summarizeAbc(abc) {
+  const { header } = parseAbc(abc);
+  const mLen = MEASURE_LEN[header.M] || 4;
+  const bodyLines = abc.slice(bodyStartIndex(abc)).split("\n").filter(l => l.trim());
+  const bits = [];
+  bodyLines.forEach((line, si) => {
+    line.split("|").map(x => x.trim()).filter(x => x && x !== "]").forEach((mtxt, mi) => {
+      const toks = [];
+      const re = /([_^=]{0,2}[A-Ga-g][',]*[\d/]*|z[\d/]*)/g;
+      let mm;
+      while ((mm = re.exec(mtxt)) !== null) toks.push(mm[0]);
+      if (!toks.length) return;
+      // a lone rest filling the whole measure is the empty-measure filler — the
+      // read-time list skipped empty measures, so keep skipping it
+      if (toks.length === 1 && toks[0][0] === "z") {
+        const [n, d] = parseLen(toks[0].slice(1));
+        if (Math.abs(n / d - mLen) < 1e-9) return;
+      }
+      const names = toks.map(t => {
+        if (t[0] === "z") {
+          const [n, d] = parseLen(t.slice(1));
+          return "<code>rest " + lenName(n / d) + "</code>";
+        }
+        const m = t.match(NOTE_TOKEN_RE);
+        if (!m) return "<code>" + t.replace(/</g, "&lt;") + "</code>";
+        const [n, d] = parseLen(m[4]);
+        return "<code>" + tokenPitchName(m) + " " + lenName(n / d) + "</code>";
+      });
+      bits.push("Staff " + (si + 1) + ", measure " + (mi + 1) + ": " + names.join(" "));
+    });
+  });
+  return bits.length ? bits.join("<br>") : "No notes were found on this page.";
+}
+
+function renderScore() {
+  if (currentAbc == null) return;
+  if (typeof ABCJS !== "undefined") {
+    ABCJS.renderAbc(els.notationDiv, currentAbc, { responsive: "resize", clickListener: onScoreClick });
+  } else {
+    els.notationDiv.innerHTML = "<pre>" + currentAbc.replace(/</g, "&lt;") + "</pre>";
+  }
+  els.noteSummary.innerHTML = summarizeAbc(currentAbc);
 }
 
 /* ---------- reading ---------- */
@@ -1254,6 +1619,7 @@ function runRead() {
       els.pdfWarn.style.display = "block";
       setStatus("No ink found in that PDF — see the note below.");
       els.resultsCard.classList.add("hidden");
+      els.editorCard.classList.add("hidden");
       els.unknownsCard.classList.add("hidden");
       return;
     }
@@ -1266,21 +1632,14 @@ function runRead() {
   }, 30);
 }
 function renderResults(result) {
-  const abc = notesToAbc(result, els.clefSel.value, els.timeSel.value);
+  currentAbc = notesToAbc(result, els.clefSel.value, els.timeSel.value);
+  els.editor.value = currentAbc;
+  syncMetaFields();
+  selectedNote = null;
   els.resultsCard.classList.remove("hidden");
-  if (typeof ABCJS !== "undefined") {
-    ABCJS.renderAbc(els.notationDiv, abc, { responsive: "resize" });
-  } else {
-    els.notationDiv.innerHTML = "<pre>" + abc.replace(/</g, "&lt;") + "</pre>";
-  }
-  const bits = [];
-  result.staves.forEach((st, si) => {
-    st.measures.forEach((m, mi) => {
-      if (m.length) bits.push("Staff " + (si + 1) + ", measure " + (mi + 1) + ": " +
-        m.map(n => "<code>" + n.pitch + " " + n.duration + "</code>").join(" "));
-    });
-  });
-  els.noteSummary.innerHTML = bits.length ? bits.join("<br>") : "No notes were found on this page.";
+  els.editorCard.classList.remove("hidden");
+  renderScore();
+  updateNoteTools();
   // unknowns strip: zoomed crops from the source page
   els.unknownsStrip.innerHTML = "";
   const ctx = pageCanvas.getContext("2d", { willReadFrequently: true });
@@ -1344,6 +1703,7 @@ els.sampleBtn.addEventListener("click", () => {
   img.onerror = () => setStatus("The built-in sample couldn't be loaded.");
   img.src = "data:image/jpeg;base64," + SAMPLE_JPEG_B64;
 });
+updateNoteTools(); // note tools start greyed out, until a note is selected
 </script>
 </body>
 </html>
