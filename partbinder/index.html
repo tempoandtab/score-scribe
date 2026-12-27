@@ -1435,9 +1435,10 @@ const REST_TOKEN_RE = /^z([\d/]*)$/;
 /* ---------- two-way selection sync: rendered score <-> ABC editor ----------
    One selection (selectedNote, a char span into currentAbc) drives both
    views. Tapping a note in the score selects its token's text in the ABC
-   textarea; placing the cursor inside a token in the textarea selects the
-   note in the score. The token<->note mapping is the Note Editor's own
-   (abcjs startChar/endChar on one side, bodyTokens() on the other). */
+   textarea (and reveals it — panel opened, selection painted, Build 4);
+   placing the cursor inside a token in the textarea selects the note in
+   the score. The token<->note mapping is the Note Editor's own bodyTokens()
+   order, which is also the rendered groups' document order (Build 4). */
 let lastTune = null;        // tune object from the latest renderAbc
 let syncingEditorSel = false; // guard: our own setSelectionRange must not loop back
 
@@ -1451,15 +1452,41 @@ function paintHighlight(el) {
   if (el.el) { paintHighlight(el.el); return; }
   if (typeof el.length === "number") for (let i = 0; i < el.length; i++) paintHighlight(el[i]);
 }
-function highlightSelectedInScore(preferredEl) {
+function scoreNoteGroups() {
+  // abcjs 6.4 renders each note/rest as a <g data-name="note"|"rest"> group
+  // in document order = music order (verified against the real library in
+  // Build 4 Step 1; there is no .abcjs-note class on the groups).
+  if (!els.notationDiv || !els.notationDiv.querySelectorAll) return [];
+  return els.notationDiv.querySelectorAll('g[data-name="note"], g[data-name="rest"]');
+}
+function highlightSelectedInScore() {
   clearScoreHighlight();
+  if (!selectedNote) return;
   try {
-    let el = preferredEl || null;
-    if (!el && lastTune && lastTune.getElementFromChar && selectedNote) {
-      const found = lastTune.getElementFromChar(selectedNote.start);
-      el = found && (found.el || found.element || found);
+    // Primary, by construction: the k-th selectable token in the ABC is the
+    // k-th note/rest group in the rendered SVG — abcjs emits the groups in
+    // music order, the same order bodyTokens() scans the ABC (Build 4
+    // Step 1, checked on the sample, rest-bearing and two-staff ABC).
+    const toks = bodyTokens();
+    const idx = toks.findIndex((t) => t.start === selectedNote.start && t.end === selectedNote.end);
+    if (idx >= 0) {
+      const groups = scoreNoteGroups();
+      if (groups[idx] && groups[idx].classList) {
+        groups[idx].classList.add("pb-selected");
+        return;
+      }
     }
-    paintHighlight(el);
+    // Fallback: the tune API. In real abcjs 6.4.4, getElementFromChar
+    // returns the parsed element, which has NO .el of its own (the
+    // pre-Build-4 code painted exactly nothing through it); the SVG group
+    // hangs off .abselem.elemset[0] — verified to be the same node as the
+    // document-order group above.
+    if (lastTune && lastTune.getElementFromChar) {
+      const found = lastTune.getElementFromChar(selectedNote.start);
+      const el = found && ((found.abselem && found.abselem.elemset && found.abselem.elemset[0])
+        || found.el || found.element || null);
+      paintHighlight(el);
+    }
   } catch { /* highlight is a nicety; the status line still names the note */ }
 }
 function scrollEditorToPos(pos) {
@@ -1467,28 +1494,52 @@ function scrollEditorToPos(pos) {
   const lineIdx = currentAbc.slice(0, pos).split("\n").length - 1;
   els.editor.scrollTop = Math.max(0, lineIdx * 19 - 38);
 }
-function syncEditorSelectionToNote() {
+function syncEditorSelectionToNote(opts) {
   if (!selectedNote || !els.editor) return;
+  const reveal = !!(opts && opts.reveal);
   try {
-    if (els.editor.setSelectionRange) {
+    const ed = els.editor;
+    if (reveal) {
+      // Score tap (Build 4): iOS Safari paints a textarea selection only
+      // when the textarea is laid out (panel open) and focused — the
+      // pre-Build-4 code set the range on a collapsed, unfocused textarea,
+      // where the selection exists but is never painted. Open the panel
+      // first, then focus with readOnly set (focus paints the selection
+      // without summoning the keyboard), set the range after layout, and
+      // restore editability on the next tick.
+      if (els.editorDetails && !els.editorDetails.open) els.editorDetails.open = true;
+      // Nothing else in the app ever sets readOnly, so restore is simply
+      // "editable again" — restoring a captured value would break if two
+      // reveals ever landed in the same task (the second would capture
+      // readOnly=true from the first and put it back).
+      ed.readOnly = true;
+      if (ed.focus) ed.focus();
       syncingEditorSel = true;
-      els.editor.setSelectionRange(selectedNote.start, selectedNote.end);
+      if (ed.setSelectionRange) ed.setSelectionRange(selectedNote.start, selectedNote.end);
+      syncingEditorSel = false;
+      scrollEditorToPos(selectedNote.start);
+      setTimeout(() => { try { ed.readOnly = false; } catch { /* noop */ } }, 0);
+      return;
+    }
+    if (ed.setSelectionRange) {
+      syncingEditorSel = true;
+      ed.setSelectionRange(selectedNote.start, selectedNote.end);
       syncingEditorSel = false;
     }
     // Focus + scroll only when the Quick-Fix panel is already open: yanking
     // focus (and the iPad keyboard) on every score tap would be hostile.
     // The selection range is set either way, so opening the panel reveals it.
     if (els.editorDetails && els.editorDetails.open) {
-      if (els.editor.focus) els.editor.focus();
+      if (ed.focus) ed.focus();
       scrollEditorToPos(selectedNote.start);
     }
   } catch { /* selection sync is a nicety */ }
 }
-function setSelectedNote(sel, sourceEl) {
+function setSelectedNote(sel, sourceEl, opts) {
   selectedNote = sel;
   if (sel) {
-    highlightSelectedInScore(sourceEl || null);
-    syncEditorSelectionToNote();
+    highlightSelectedInScore();
+    syncEditorSelectionToNote(opts);
   } else {
     clearScoreHighlight();
   }
@@ -1510,12 +1561,26 @@ els.editor.addEventListener("keyup", syncSelectionFromEditor);
 els.editor.addEventListener("select", syncSelectionFromEditor);
 
 function onScoreClick(abcElem, tuneNumber, classes, analysis, drag, mouseEvent) {
-  if (!abcElem || (abcElem.type !== "note" && abcElem.type !== "rest")) return;
-  let el = null;
-  try {
-    el = abcElem.el || (mouseEvent && mouseEvent.target && mouseEvent.target.closest ? mouseEvent.target.closest("g") : null);
-  } catch { el = null; }
-  setSelectedNote({ start: abcElem.startChar, end: abcElem.endChar, kind: abcElem.type }, el);
+  if (!abcElem) return;
+  // Real abcjs 6.4.4 payload (Build 4 Step 1): the click listener receives
+  // the parsed element — notes AND rests both carry el_type "note" (a rest
+  // adds a .rest object), and there is no .type and no .el on it. The
+  // pre-Build-4 guard tested .type, so it rejected every real tap and
+  // score taps never selected anything at all. Accept the {type} shape too
+  // (older code and the headless stubs use it).
+  let kind = null;
+  if (abcElem.rest || abcElem.type === "rest") kind = "rest";
+  else if (abcElem.el_type === "note" || abcElem.type === "note") kind = "note";
+  if (!kind) return;
+  if (typeof abcElem.startChar !== "number" || typeof abcElem.endChar !== "number") return;
+  // abcjs spans can include surrounding spaces (a rest's span covers
+  // " z2 "); snap to the exact body token so the Note Editor's token math
+  // and the textarea selection use the token's own span.
+  const toks = bodyTokens();
+  const tok = toks.find((t) => t.kind === kind && t.start < abcElem.endChar && t.end > abcElem.startChar)
+    || toks.find((t) => t.start < abcElem.endChar && t.end > abcElem.startChar);
+  if (!tok) return;
+  setSelectedNote({ start: tok.start, end: tok.end, kind: tok.kind }, null, { reveal: true });
 }
 
 function bodyStartIndex(abc) {
