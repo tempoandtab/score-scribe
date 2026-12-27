@@ -74,6 +74,26 @@
     padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
   details summary { cursor: pointer; font-weight: 600; }
   .hidden { display: none; }
+  .unk { cursor: pointer; }
+  .unk:hover canvas { border-color: var(--accent); }
+  .modal-overlay { position: fixed; inset: 0; background: rgba(20, 28, 40, .55);
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 22px 12px; overflow-y: auto; z-index: 50; }
+  .modal-overlay.hidden { display: none; }
+  .modal-card { background: var(--card); border-radius: 12px; padding: 18px;
+    max-width: 720px; width: 100%; box-shadow: 0 12px 40px rgba(10, 20, 40, .35); }
+  .modal-card h3 { margin: 0 0 6px 0; font-size: 17px; }
+  .modal-card canvas { border: 1px solid var(--line); border-radius: 8px;
+    background: #fff; max-width: 100%; }
+  #clarifyCrop { width: 264px; height: 198px; }
+  #clarifyContext { width: 100%; height: auto; }
+  .guessrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .guessrow button { flex: 1 1 150px; }
+  #clarifyList { display: flex; flex-direction: column; gap: 6px; margin-top: 8px;
+    max-height: 260px; overflow-y: auto; }
+  #clarifyList button { text-align: left; }
+  #clarifySearch { width: 100%; font-size: 15px; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: 8px; margin-top: 10px; }
   footer { color: var(--muted); font-size: 12.5px; text-align: center; padding: 8px 18px 26px; }
 </style>
 </head>
@@ -177,10 +197,32 @@
     <p style="font-size:14px;color:var(--muted);margin-top:0;">
       These marks were found on the page but couldn&rsquo;t be read with confidence.
       They were left out of the music above rather than guessed.
+      <strong>Tap one to tell PartBinder what it is</strong> &mdash; your answer is
+      added to the music, and saved on this device so the reader can learn your hand.
     </p>
     <div id="unknownsStrip"></div>
+    <p id="symbolDbLine" class="hint" style="margin-bottom:0;"></p>
   </section>
 </main>
+
+<div id="clarifyModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="clarifyHeading">
+  <div class="modal-card">
+    <h3 id="clarifyHeading">What is this mark?</h3>
+    <p class="hint" style="margin-top:0;">The mark, up close:</p>
+    <canvas id="clarifyCrop" width="528" height="396"></canvas>
+    <p class="hint">Where it sits on your page:</p>
+    <canvas id="clarifyContext" width="880" height="220"></canvas>
+    <div id="clarifyGuesses" class="guessrow"></div>
+    <div class="guessrow">
+      <button id="clarifyOtherBtn" class="ghost" type="button">Other&hellip;</button>
+      <button id="clarifyCloseBtn" class="ghost" type="button">Decide later</button>
+    </div>
+    <div id="clarifyOtherWrap" class="hidden">
+      <input id="clarifySearch" type="text" placeholder="Search everything it could be&hellip;" aria-label="Search possible elements">
+      <div id="clarifyList"></div>
+    </div>
+  </div>
+</div>
 <footer>PartBinder prototype — reads the blue treble template (T-1). Notes on the staff only, no ledger lines yet.</footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/abcjs/6.4.4/abcjs-basic-min.js"></script>
@@ -1156,7 +1198,13 @@ const els = {
   stepDownBtn: $("stepDownBtn"), stepUpBtn: $("stepUpBtn"),
   octDownBtn: $("octDownBtn"), octUpBtn: $("octUpBtn"),
   lenDoubleBtn: $("lenDoubleBtn"), lenHalfBtn: $("lenHalfBtn"),
-  restBtn: $("restBtn")
+  restBtn: $("restBtn"),
+  editorDetails: $("editorDetails"), symbolDbLine: $("symbolDbLine"),
+  clarifyModal: $("clarifyModal"), clarifyCrop: $("clarifyCrop"),
+  clarifyContext: $("clarifyContext"), clarifyGuesses: $("clarifyGuesses"),
+  clarifyOtherBtn: $("clarifyOtherBtn"), clarifyOtherWrap: $("clarifyOtherWrap"),
+  clarifySearch: $("clarifySearch"), clarifyList: $("clarifyList"),
+  clarifyCloseBtn: $("clarifyCloseBtn")
 };
 let pageCanvas = null;   // offscreen canvas holding the loaded page
 let pageKind = null;     // 'image' | 'pdf' | 'sample'
@@ -1372,6 +1420,7 @@ els.composerInput.addEventListener("input", onMetaInput);
 els.editor.addEventListener("input", () => {
   currentAbc = els.editor.value;
   selectedNote = null;
+  clearScoreHighlight();
   syncMetaFields();
   renderScore();
   updateNoteTools();
@@ -1383,15 +1432,90 @@ els.editor.addEventListener("input", () => {
 const NOTE_TOKEN_RE = /^([_^=]{0,2})([A-Ga-g])([',]*)([\d/]*)$/;
 const REST_TOKEN_RE = /^z([\d/]*)$/;
 
+/* ---------- two-way selection sync: rendered score <-> ABC editor ----------
+   One selection (selectedNote, a char span into currentAbc) drives both
+   views. Tapping a note in the score selects its token's text in the ABC
+   textarea; placing the cursor inside a token in the textarea selects the
+   note in the score. The token<->note mapping is the Note Editor's own
+   (abcjs startChar/endChar on one side, bodyTokens() on the other). */
+let lastTune = null;        // tune object from the latest renderAbc
+let syncingEditorSel = false; // guard: our own setSelectionRange must not loop back
+
+function clearScoreHighlight() {
+  document.querySelectorAll("#notationDiv .pb-selected")
+    .forEach((n) => n.classList.remove("pb-selected"));
+}
+function paintHighlight(el) {
+  if (!el) return;
+  if (el.classList) { el.classList.add("pb-selected"); return; }
+  if (el.el) { paintHighlight(el.el); return; }
+  if (typeof el.length === "number") for (let i = 0; i < el.length; i++) paintHighlight(el[i]);
+}
+function highlightSelectedInScore(preferredEl) {
+  clearScoreHighlight();
+  try {
+    let el = preferredEl || null;
+    if (!el && lastTune && lastTune.getElementFromChar && selectedNote) {
+      const found = lastTune.getElementFromChar(selectedNote.start);
+      el = found && (found.el || found.element || found);
+    }
+    paintHighlight(el);
+  } catch { /* highlight is a nicety; the status line still names the note */ }
+}
+function scrollEditorToPos(pos) {
+  // approximate: one textarea line per ABC line, ~19px per line at 14px font
+  const lineIdx = currentAbc.slice(0, pos).split("\n").length - 1;
+  els.editor.scrollTop = Math.max(0, lineIdx * 19 - 38);
+}
+function syncEditorSelectionToNote() {
+  if (!selectedNote || !els.editor) return;
+  try {
+    if (els.editor.setSelectionRange) {
+      syncingEditorSel = true;
+      els.editor.setSelectionRange(selectedNote.start, selectedNote.end);
+      syncingEditorSel = false;
+    }
+    // Focus + scroll only when the Quick-Fix panel is already open: yanking
+    // focus (and the iPad keyboard) on every score tap would be hostile.
+    // The selection range is set either way, so opening the panel reveals it.
+    if (els.editorDetails && els.editorDetails.open) {
+      if (els.editor.focus) els.editor.focus();
+      scrollEditorToPos(selectedNote.start);
+    }
+  } catch { /* selection sync is a nicety */ }
+}
+function setSelectedNote(sel, sourceEl) {
+  selectedNote = sel;
+  if (sel) {
+    highlightSelectedInScore(sourceEl || null);
+    syncEditorSelectionToNote();
+  } else {
+    clearScoreHighlight();
+  }
+  updateNoteTools();
+}
+function syncSelectionFromEditor() {
+  if (syncingEditorSel || currentAbc == null || !els.editor) return;
+  const pos = els.editor.selectionStart;
+  if (typeof pos !== "number") return;
+  const tok = bodyTokens().find((t) => pos >= t.start && pos <= t.end);
+  // Cursor in a header line, on a barline, or in whitespace: leave the
+  // current selection alone rather than clearing it erratically.
+  if (!tok) return;
+  if (selectedNote && selectedNote.start === tok.start && selectedNote.end === tok.end) return;
+  setSelectedNote({ start: tok.start, end: tok.end, kind: tok.kind }, null);
+}
+els.editor.addEventListener("click", syncSelectionFromEditor);
+els.editor.addEventListener("keyup", syncSelectionFromEditor);
+els.editor.addEventListener("select", syncSelectionFromEditor);
+
 function onScoreClick(abcElem, tuneNumber, classes, analysis, drag, mouseEvent) {
   if (!abcElem || (abcElem.type !== "note" && abcElem.type !== "rest")) return;
-  selectedNote = { start: abcElem.startChar, end: abcElem.endChar, kind: abcElem.type };
-  document.querySelectorAll("#notationDiv .pb-selected").forEach((n) => n.classList.remove("pb-selected"));
+  let el = null;
   try {
-    const el = abcElem.el || (mouseEvent && mouseEvent.target && mouseEvent.target.closest ? mouseEvent.target.closest("g") : null);
-    if (el && el.classList) el.classList.add("pb-selected");
-  } catch { /* highlight is a nicety; the status line still names the note */ }
-  updateNoteTools();
+    el = abcElem.el || (mouseEvent && mouseEvent.target && mouseEvent.target.closest ? mouseEvent.target.closest("g") : null);
+  } catch { el = null; }
+  setSelectedNote({ start: abcElem.startChar, end: abcElem.endChar, kind: abcElem.type }, el);
 }
 
 function bodyStartIndex(abc) {
@@ -1446,6 +1570,8 @@ function replaceSelected(newToken) {
   els.editor.value = currentAbc;
   selectedNote = { start, end: start + newToken.length, kind };
   renderScore();
+  highlightSelectedInScore(null);
+  syncEditorSelectionToNote();
   updateNoteTools();
 }
 function stepSelected(delta) {
@@ -1496,6 +1622,8 @@ function restSelected() {
   els.editor.value = currentAbc;
   selectedNote = { start, end: start + newToken.length, kind: "rest" };
   renderScore();
+  highlightSelectedInScore(null);
+  syncEditorSelectionToNote();
   updateNoteTools();
 }
 function bodyTokens() {
@@ -1516,8 +1644,7 @@ function selectAdjacent(dir) {
   if (idx < 0) idx = dir > 0 ? -1 : tokens.length;
   const next = tokens[idx + dir];
   if (!next) return;
-  selectedNote = next;
-  updateNoteTools();
+  setSelectedNote(next, null);
 }
 els.prevNoteBtn.addEventListener("click", () => selectAdjacent(-1));
 els.nextNoteBtn.addEventListener("click", () => selectAdjacent(1));
@@ -1587,7 +1714,8 @@ function summarizeAbc(abc) {
 function renderScore() {
   if (currentAbc == null) return;
   if (typeof ABCJS !== "undefined") {
-    ABCJS.renderAbc(els.notationDiv, currentAbc, { responsive: "resize", clickListener: onScoreClick });
+    const tunes = ABCJS.renderAbc(els.notationDiv, currentAbc, { responsive: "resize", clickListener: onScoreClick });
+    lastTune = (tunes && tunes[0]) || null;
   } else {
     els.notationDiv.innerHTML = "<pre>" + currentAbc.replace(/</g, "&lt;") + "</pre>";
   }
@@ -1632,6 +1760,9 @@ function runRead() {
   }, 30);
 }
 function renderResults(result) {
+  lastResult = result;
+  lastClef = els.clefSel.value || "treble";
+  currentUnknowns = result.unknowns.map((u) => ({ ...u, answered: false, _canvas: null }));
   currentAbc = notesToAbc(result, els.clefSel.value, els.timeSel.value);
   els.editor.value = currentAbc;
   syncMetaFields();
@@ -1640,12 +1771,16 @@ function renderResults(result) {
   els.editorCard.classList.remove("hidden");
   renderScore();
   updateNoteTools();
-  // unknowns strip: zoomed crops from the source page
+  renderUnknownsStrip();
+  els.resultsCard.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function renderUnknownsStrip() {
+  // unknowns strip: zoomed crops from the source page; each crop is a
+  // button into the clarification flow (Feature 2, Build 3)
   els.unknownsStrip.innerHTML = "";
-  const ctx = pageCanvas.getContext("2d", { willReadFrequently: true });
-  void ctx;
   const maxShow = 40;
-  result.unknowns.slice(0, maxShow).forEach(u => {
+  const pending = currentUnknowns.filter((u) => !u.answered);
+  pending.slice(0, maxShow).forEach((u) => {
     const [bx, by, bw, bh] = u.bbox;
     const pad = 16;
     const sx = pageCanvas.width / PB_SPEC_V2.page_w, sy = pageCanvas.height / PB_SPEC_V2.page_h;
@@ -1654,6 +1789,7 @@ function renderResults(result) {
     const ch = Math.min(pageCanvas.height - cy0, (bh + 2 * pad) * sy);
     const cell = document.createElement("div");
     cell.className = "unk";
+    cell.title = "Tap to identify this mark";
     const cv = document.createElement("canvas");
     cv.width = 264; cv.height = 198;
     const cctx = cv.getContext("2d");
@@ -1662,15 +1798,470 @@ function renderResults(result) {
     const dw = cw * scale, dh = ch * scale;
     cctx.drawImage(pageCanvas, cx0, cy0, cw, ch,
                    (cv.width - dw) / 2, (cv.height - dh) / 2, dw, dh);
+    u._canvas = cv;
     const cap = document.createElement("div");
     cap.className = "cap";
     cap.textContent = (u.guess || "unidentified mark") + " · staff " + (u.staff + 1);
     cell.appendChild(cv); cell.appendChild(cap);
+    cell.addEventListener("click", () => openClarify(u));
     els.unknownsStrip.appendChild(cell);
   });
-  els.unknownsCard.classList.toggle("hidden", result.unknowns.length === 0);
-  els.resultsCard.scrollIntoView({ behavior: "smooth", block: "start" });
+  els.unknownsCard.classList.toggle("hidden", pending.length === 0);
+  updateSymbolDbLine();
 }
+
+/* ---------- clarification flow for unknowns (Build 3) ----------
+   The user's design: tap an unsure mark -> a modal shows the mark up
+   close, the measure around it, and the app's best guesses; "Other…"
+   opens a searchable list of everything it could be. Every answer is
+   applied to the ABC where that makes sense, and every answer is saved
+   to a personal symbol database in localStorage (this device only —
+   personal database first, no sharing/upload, per the settled design). */
+let lastResult = null;      // most recent pbRecognize result
+let lastClef = "treble";    // clef in effect for that read
+let currentUnknowns = [];   // read unknowns + {answered, _canvas}
+let clarifyTarget = null;   // unknown currently open in the modal
+
+function unknownMeasure(u) {
+  // measure index from the mark's centre x, same searchsorted the reader
+  // uses to file notes into measures; -1 when outside the staff span
+  const spec = PB_SPEC_V2;
+  const cx = u.bbox[0] + u.bbox[2] / 2;
+  if (cx < spec.staff_x0 || cx > spec.staff_x1) return -1;
+  let mi = 0;
+  while (mi < spec.barline_xs.length - 1 && spec.barline_xs[mi + 1] <= cx) mi++;
+  return Math.min(Math.max(mi, 0), spec.barline_xs.length - 2);
+}
+function unknownPitch(u) {
+  // the reader's own head-pitch formula: diatonic steps above the staff's
+  // bottom line, from the mark's vertical centre
+  const spec = PB_SPEC_V2;
+  const top = spec.staff_tops[u.staff] != null ? spec.staff_tops[u.staff] : spec.staff_tops[0];
+  const bottom = top + spec.staff_height;
+  const cy = u.bbox[1] + u.bbox[3] / 2;
+  const step = Math.round((bottom - cy) / (spec.line_spacing / 2.0));
+  return pbStepName(step, PB_CLEF_BASE[lastClef] || PB_CLEF_BASE.treble);
+}
+function clarifyChoices(u) {
+  // every reasonably possible element, as answer objects; note labels
+  // carry the pitch the mark's position implies
+  const pitch = unknownPitch(u);
+  const cap = (s) => s[0].toUpperCase() + s.slice(1);
+  const list = [];
+  for (const d of ["whole", "half", "quarter", "eighth", "sixteenth"])
+    list.push({ type: "note", duration: d, label: `${cap(d)} note — ${pitch}` });
+  for (const d of ["whole", "half", "quarter", "eighth"])
+    list.push({ type: "rest", duration: d, label: `${cap(d)} rest` });
+  list.push({ type: "accidental", acc: "^", label: "Sharp" });
+  list.push({ type: "accidental", acc: "=", label: "Natural" });
+  list.push({ type: "accidental", acc: "_", label: "Flat" });
+  list.push({ type: "dot", dot: "aug", label: "Augmentation dot" });
+  list.push({ type: "dot", dot: "staccato", label: "Staccato dot" });
+  list.push({ type: "clef", label: "Treble clef" });
+  list.push({ type: "ignore", label: "Not music — ignore this mark" });
+  return list;
+}
+function unknownGuesses(u) {
+  // 2–4 best guesses from the geometry the reader already computed:
+  // bbox size, fill ratio (area / bbox area), staff-relative position,
+  // clef-zone membership. Pitch comes from unknownPitch().
+  const spec = PB_SPEC_V2;
+  const [bx, by, bw, bh] = u.bbox;
+  const cx = bx + bw / 2, cy = by + bh / 2;
+  const fill = bw * bh > 0 ? u.area / (bw * bh) : 0;
+  const ls = spec.line_spacing, staffH = spec.staff_height;
+  const top = spec.staff_tops[u.staff] != null ? spec.staff_tops[u.staff] : spec.staff_tops[0];
+  const onStaff = cy >= top - ls && cy <= top + staffH + ls;
+  const inClefZone = cx < spec.staff_x0 + spec.clef_zone_px;
+  const all = clarifyChoices(u);
+  const pick = (pred) => all.find(pred);
+  const guesses = [];
+  const add = (c) => { if (c && !guesses.includes(c) && guesses.length < 4) guesses.push(c); };
+
+  if (inClefZone && bh >= 0.8 * staffH)
+    add(pick((c) => c.type === "clef"));
+  const headSized = bw >= 0.45 * ls && bw <= 1.9 * ls && bh >= 0.3 * ls && bh <= 1.35 * ls &&
+                    bw >= bh * 0.9;
+  if (onStaff && headSized) {
+    if (fill >= 0.55) {
+      add(pick((c) => c.type === "note" && c.duration === "quarter"));
+      add(pick((c) => c.type === "note" && c.duration === "eighth"));
+    } else {
+      add(pick((c) => c.type === "note" && c.duration === "half"));
+      add(pick((c) => c.type === "note" && c.duration === "whole"));
+    }
+  }
+  if (bw <= 22 && bh <= 18 && fill >= 0.35) {
+    add(pick((c) => c.type === "dot" && c.dot === "aug"));
+    add(pick((c) => c.type === "dot" && c.dot === "staccato"));
+  }
+  const accidentalSized = onStaff && bw >= 12 && bw <= 1.1 * ls &&
+    bh >= 0.7 * ls && bh <= 1.7 * ls && bh > bw * 1.2 && fill >= 0.2 && fill <= 0.65;
+  if (accidentalSized) {
+    add(pick((c) => c.type === "accidental" && c.acc === "^"));
+    add(pick((c) => c.type === "accidental" && c.acc === "="));
+    add(pick((c) => c.type === "accidental" && c.acc === "_"));
+  }
+  const restSized = onStaff && bh >= 0.45 * staffH && bw <= 1.1 * ls && fill >= 0.15 && fill <= 0.75;
+  if (restSized) {
+    add(pick((c) => c.type === "rest" && c.duration === "quarter"));
+    add(pick((c) => c.type === "rest" && c.duration === "eighth"));
+  }
+  if (bw >= 55 && bh <= 18 && onStaff) {
+    add(pick((c) => c.type === "note" && c.duration === "eighth"));
+    add(pick((c) => c.type === "note" && c.duration === "sixteenth"));
+  }
+  if (!guesses.length) {
+    add(onStaff ? pick((c) => c.type === "note" && c.duration === "quarter")
+                : pick((c) => c.type === "rest" && c.duration === "quarter"));
+    add(pick((c) => c.type === "ignore"));
+  }
+  return guesses;
+}
+
+/* ----- mapping (staff, measure) back into the current ABC text ----- */
+const CLARIFY_TOKEN_RE = /(\.?[_^=]{0,2}[A-Ga-g][',]*[\d/]*|z[\d/]*)/g;
+const CLARIFY_NOTE_RE = /^(\.?)([_^=]{0,2})([A-Ga-g])([',]*)([\d/]*)$/;
+function tokenLenUnits(text) {
+  const m = text.match(CLARIFY_NOTE_RE);
+  const lenStr = text.startsWith("z") ? text.slice(1) : (m ? m[5] : "");
+  const [n, d] = parseLen(lenStr);
+  return n / d;
+}
+function abcMeasureMap(abc) {
+  // per body line: measure segments with char spans and token spans
+  const start0 = bodyStartIndex(abc);
+  const lines = [];
+  let offset = start0;
+  for (const lineText of abc.slice(start0).split("\n")) {
+    const measures = [];
+    let segOff = offset;
+    const segs = lineText.split("|");
+    segs.forEach((seg, i) => {
+      const isLast = i === segs.length - 1;
+      if (!(isLast && (seg.trim() === "]" || seg.trim() === ""))) {
+        const tokens = [];
+        const re = new RegExp(CLARIFY_TOKEN_RE.source, "g");
+        let mm;
+        while ((mm = re.exec(seg)) !== null) {
+          tokens.push({ start: segOff + mm.index, end: segOff + mm.index + mm[0].length,
+                        text: mm[0], kind: mm[0].includes("z") && !/[A-Ga-g]/.test(mm[0]) ? "rest" : "note",
+                        lenUnits: tokenLenUnits(mm[0]) });
+        }
+        measures.push({ segStart: segOff, segEnd: segOff + seg.length, tokens });
+      }
+      segOff += seg.length + 1; // the "|" itself
+    });
+    lines.push({ lineStart: offset, lineEnd: offset + lineText.length, measures });
+    offset += lineText.length + 1; // the "\n"
+  }
+  return lines;
+}
+function staffLineIndex(staffIdx) {
+  // body lines correspond, in order, to the read staves that produced
+  // notes (notesToAbc skips note-less staves); -1 when this staff has none
+  if (!lastResult) return -1;
+  const withNotes = [];
+  lastResult.staves.forEach((s, i) => { if (s.measures.some((m) => m.length)) withNotes.push(i); });
+  return withNotes.indexOf(staffIdx);
+}
+function validateAbc(abc) {
+  // structural check: header intact, and every note letter in the body is
+  // covered by a token (no orphaned letters an insertion might have made)
+  if (!abc || !/^K:/m.test(abc)) return false;
+  const start0 = bodyStartIndex(abc);
+  if (start0 <= 0 || start0 > abc.length) return false;
+  const body = abc.slice(start0);
+  const covered = new Uint8Array(body.length);
+  const re = new RegExp(CLARIFY_TOKEN_RE.source, "g");
+  let m, count = 0;
+  while ((m = re.exec(body)) !== null) {
+    count++;
+    for (let i = m.index; i < m.index + m[0].length; i++) covered[i] = 1;
+  }
+  if (!count) return false;
+  for (let i = 0; i < body.length; i++)
+    if (/[A-Ga-gz]/.test(body[i]) && !covered[i]) return false;
+  return true;
+}
+function abcRendersOk(abc) {
+  if (typeof ABCJS === "undefined") return true;
+  try {
+    const div = document.createElement("div");
+    ABCJS.renderAbc(div, abc, {});
+    return true;
+  } catch { return false; }
+}
+function measureContext(u, abc) {
+  const map = abcMeasureMap(abc);
+  const lineIdx = staffLineIndex(u.staff);
+  const mi = unknownMeasure(u);
+  if (lineIdx < 0 || lineIdx >= map.length || mi < 0) return null;
+  const line = map[lineIdx];
+  const meas = line.measures[Math.min(mi, line.measures.length - 1)];
+  if (!meas) return null;
+  const spec = PB_SPEC_V2;
+  const bx0 = spec.barline_xs[mi], bx1 = spec.barline_xs[mi + 1];
+  const frac = Math.min(1, Math.max(0, (u.bbox[0] + u.bbox[2] / 2 - bx0) / (bx1 - bx0)));
+  const total = meas.tokens.reduce((s, t) => s + t.lenUnits, 0);
+  return { meas, frac, total };
+}
+function insertTokenForUnknown(u, choice) {
+  const mi = unknownMeasure(u);
+  if (mi < 0 || !lastResult) return null;
+  const token = choice.type === "note"
+    ? abcPitch(unknownPitch(u)) + ABC_DUR[choice.duration]
+    : "z" + ABC_DUR[choice.duration];
+  const { header } = parseAbc(currentAbc);
+  const mLen = MEASURE_LEN[header.M] || 4;
+  const map = abcMeasureMap(currentAbc);
+  const lineIdx = staffLineIndex(u.staff);
+  if (lineIdx < 0) {
+    // this staff read as empty, so it has no line in the ABC: build one,
+    // filler rests in the other measures, the token in its own measure
+    const parts = [];
+    for (let i = 0; i < PB_SPEC_V2.barline_xs.length - 1; i++)
+      parts.push(i === mi ? token : "z" + mLen);
+    const line = parts.join(" | ") + " |]";
+    const lineStaffs = [];
+    lastResult.staves.forEach((s, i) => { if (s.measures.some((m) => m.length)) lineStaffs.push(i); });
+    for (let k = 0; k < map.length; k++) {
+      if (lineStaffs[k] > u.staff)
+        return currentAbc.slice(0, map[k].lineStart) + line + "\n" + currentAbc.slice(map[k].lineStart);
+    }
+    const sep = currentAbc.length && !currentAbc.endsWith("\n") ? "\n" : "";
+    return currentAbc + sep + line;
+  }
+  if (lineIdx >= map.length) return null; // user has deleted lines since the read
+  const ctx = measureContext(u, currentAbc);
+  if (!ctx) return null;
+  const { meas, frac, total } = ctx;
+  const toks = meas.tokens;
+  if (!toks.length) return null;
+  // a lone whole-measure rest is the empty-measure filler: replace it
+  if (toks.length === 1 && toks[0].kind === "rest" &&
+      Math.abs(toks[0].lenUnits - mLen) < 1e-9)
+    return currentAbc.slice(0, toks[0].start) + token + currentAbc.slice(toks[0].end);
+  const span = total > 0 ? total : mLen;
+  let cum = 0, insertAt = meas.segEnd;
+  for (const t of toks) {
+    if (frac < (cum + t.lenUnits / 2) / span) { insertAt = t.start; break; }
+    cum += t.lenUnits;
+  }
+  const before = currentAbc.slice(0, insertAt);
+  const lead = (/\s$/.test(before) || before.endsWith("|") || before.endsWith("\n")) ? "" : " ";
+  const ins = insertAt === meas.segEnd ? lead + token : lead + token + " ";
+  return currentAbc.slice(0, insertAt) + ins + currentAbc.slice(insertAt);
+}
+function modifyTokenForUnknown(u, choice) {
+  const ctx = measureContext(u, currentAbc);
+  if (!ctx) return null;
+  const { meas, frac, total } = ctx;
+  const toks = meas.tokens;
+  if (!toks.length) return null;
+  const span = total > 0 ? total : (MEASURE_LEN[parseAbc(currentAbc).header.M] || 4);
+  let cum = 0;
+  const centers = toks.map((t) => { const c = (cum + t.lenUnits / 2) / span; cum += t.lenUnits; return c; });
+  const swap = (t, newText) => currentAbc.slice(0, t.start) + newText + currentAbc.slice(t.end);
+  if (choice.type === "accidental") {
+    let idx = toks.findIndex((t, i) => t.kind === "note" && centers[i] >= frac - 1e-9);
+    if (idx < 0) { for (let i = toks.length - 1; i >= 0; i--) if (toks[i].kind === "note") { idx = i; break; } }
+    if (idx < 0) return null;
+    const m = toks[idx].text.match(CLARIFY_NOTE_RE);
+    if (!m) return null;
+    return swap(toks[idx], m[1] + choice.acc + m[3] + m[4] + m[5]);
+  }
+  // dots
+  if (choice.dot === "aug") {
+    let idx = -1;
+    for (let i = toks.length - 1; i >= 0; i--) if (centers[i] <= frac + 1e-9) { idx = i; break; }
+    if (idx < 0) idx = 0;
+    const t = toks[idx];
+    const m = t.text.match(CLARIFY_NOTE_RE);
+    const lenStr = t.kind === "rest" ? t.text.slice(1) : (m ? m[5] : null);
+    if (lenStr == null) return null;
+    const [n, d] = parseLen(lenStr);
+    const value = (n * 3) / (d * 2);
+    if (value > 8 || value < 1 / 8) return null; // out of sane range: record-only
+    const head = t.text.slice(0, t.text.length - lenStr.length);
+    return swap(t, head + formatLen([n * 3, d * 2]));
+  }
+  // staccato: a "." decoration before the following note — abcjs renders
+  // it as a staccato dot, and the note-token spans simply start after it
+  let idx = toks.findIndex((t, i) => t.kind === "note" && centers[i] >= frac - 1e-9);
+  if (idx < 0) { for (let i = toks.length - 1; i >= 0; i--) if (toks[i].kind === "note") { idx = i; break; } }
+  if (idx < 0) return null;
+  if (toks[idx].text.startsWith(".")) return currentAbc; // already dotted
+  return swap(toks[idx], "." + toks[idx].text);
+}
+
+/* ----- personal symbol database (localStorage, this device only) ----- */
+const SYMBOL_DB_KEY = "partbinder.symbolDb.v1";
+let symbolDbMem = []; // fallback if localStorage is unavailable
+function symbolDbLoad() {
+  try {
+    const raw = localStorage.getItem(SYMBOL_DB_KEY);
+    if (raw != null) return JSON.parse(raw);
+  } catch { /* fall through to the in-memory copy */ }
+  return symbolDbMem;
+}
+function symbolDbCount() { return symbolDbLoad().length; }
+function updateSymbolDbLine() {
+  if (!els.symbolDbLine) return;
+  const n = symbolDbCount();
+  els.symbolDbLine.textContent = n
+    ? `${n} example${n === 1 ? "" : "s"} saved in your personal symbol collection (kept on this device).`
+    : "";
+}
+function saveSymbolExample(u, choice) {
+  let img = "";
+  try {
+    if (u._canvas) {
+      const t = document.createElement("canvas");
+      t.width = 132; t.height = 99;
+      const c = t.getContext("2d");
+      c.fillStyle = "#ffffff"; c.fillRect(0, 0, t.width, t.height);
+      c.drawImage(u._canvas, 0, 0, t.width, t.height);
+      img = t.toDataURL("image/png");
+    }
+  } catch { img = ""; }
+  const mi = unknownMeasure(u);
+  const entry = { label: choice.label, kind: choice.type, img,
+                  w: u.bbox[2], h: u.bbox[3], area: u.area, staff: u.staff,
+                  measure: mi >= 0 ? mi + 1 : null, ts: Date.now() };
+  try {
+    const db = symbolDbLoad();
+    db.push(entry);
+    localStorage.setItem(SYMBOL_DB_KEY, JSON.stringify(db));
+  } catch { symbolDbMem.push(entry); }
+  updateSymbolDbLine();
+}
+
+function applyClarifyAnswer(u, choice) {
+  saveSymbolExample(u, choice); // every answer is recorded, whatever happens
+  let changed = false;
+  if (currentAbc != null &&
+      (choice.type === "note" || choice.type === "rest" ||
+       choice.type === "accidental" || choice.type === "dot")) {
+    const newAbc = (choice.type === "note" || choice.type === "rest")
+      ? insertTokenForUnknown(u, choice)
+      : modifyTokenForUnknown(u, choice);
+    // never corrupt the score: the answer only lands if the result still
+    // validates and renders; otherwise it is record-only (saved above)
+    if (newAbc && newAbc !== currentAbc && validateAbc(newAbc) && abcRendersOk(newAbc)) {
+      currentAbc = newAbc;
+      els.editor.value = currentAbc;
+      selectedNote = null;
+      clearScoreHighlight();
+      syncMetaFields();
+      renderScore();
+      updateNoteTools();
+      changed = true;
+    }
+  }
+  u.answered = true;
+  renderUnknownsStrip();
+  return changed;
+}
+
+/* ----- the modal ----- */
+function drawClarifyCanvases(u) {
+  if (!pageCanvas) return;
+  const spec = PB_SPEC_V2;
+  const sx = pageCanvas.width / spec.page_w, sy = pageCanvas.height / spec.page_h;
+  // the mark, up close (same crop math as the strip, twice the size)
+  {
+    const [bx, by, bw, bh] = u.bbox;
+    const pad = 16;
+    const cx0 = Math.max(0, (bx - pad) * sx), cy0 = Math.max(0, (by - pad) * sy);
+    const cw = Math.min(pageCanvas.width - cx0, (bw + 2 * pad) * sx);
+    const ch = Math.min(pageCanvas.height - cy0, (bh + 2 * pad) * sy);
+    const cv = els.clarifyCrop, cctx = cv.getContext("2d");
+    cctx.fillStyle = "#ffffff"; cctx.fillRect(0, 0, cv.width, cv.height);
+    const scale = Math.min(cv.width / cw, cv.height / ch);
+    const dw = cw * scale, dh = ch * scale;
+    cctx.drawImage(pageCanvas, cx0, cy0, cw, ch, (cv.width - dw) / 2, (cv.height - dh) / 2, dw, dh);
+  }
+  // context: the full measure width and the staff's height around the mark
+  {
+    const mi = unknownMeasure(u);
+    const top = spec.staff_tops[u.staff] != null ? spec.staff_tops[u.staff] : spec.staff_tops[0];
+    let x0, x1;
+    if (mi >= 0) { x0 = spec.barline_xs[mi] - 12; x1 = spec.barline_xs[mi + 1] + 12; }
+    else { const cx = u.bbox[0] + u.bbox[2] / 2; x0 = cx - 260; x1 = cx + 260; }
+    const y0 = top - 48, y1 = top + spec.staff_height + 48;
+    const cv = els.clarifyContext;
+    cv.height = Math.round(cv.width * ((y1 - y0) / (x1 - x0)));
+    const cctx = cv.getContext("2d");
+    cctx.fillStyle = "#ffffff"; cctx.fillRect(0, 0, cv.width, cv.height);
+    cctx.drawImage(pageCanvas, Math.max(0, x0 * sx), Math.max(0, y0 * sy),
+                   (x1 - x0) * sx, (y1 - y0) * sy, 0, 0, cv.width, cv.height);
+    // outline the mark itself inside the context view
+    const mx = (u.bbox[0] - x0) / (x1 - x0) * cv.width;
+    const my = (u.bbox[1] - y0) / (y1 - y0) * cv.height;
+    const mw = u.bbox[2] / (x1 - x0) * cv.width;
+    const mh = u.bbox[3] / (y1 - y0) * cv.height;
+    cctx.strokeStyle = "#c0392b"; cctx.lineWidth = 3;
+    cctx.strokeRect(mx - 4, my - 4, mw + 8, mh + 8);
+  }
+}
+function buildClarifyList(u, filter) {
+  els.clarifyList.innerHTML = "";
+  const q = (filter || "").trim().toLowerCase();
+  for (const choice of clarifyChoices(u)) {
+    if (q && !choice.label.toLowerCase().includes(q)) continue;
+    const b = document.createElement("button");
+    b.className = "ghost";
+    b.type = "button";
+    b.textContent = choice.label;
+    b.addEventListener("click", () => answerClarify(choice));
+    els.clarifyList.appendChild(b);
+  }
+}
+function openClarify(u) {
+  if (!pageCanvas) return;
+  clarifyTarget = u;
+  drawClarifyCanvases(u);
+  els.clarifyGuesses.innerHTML = "";
+  for (const choice of unknownGuesses(u)) {
+    const b = document.createElement("button");
+    b.className = "ghost";
+    b.type = "button";
+    b.textContent = choice.label;
+    b.addEventListener("click", () => answerClarify(choice));
+    els.clarifyGuesses.appendChild(b);
+  }
+  els.clarifyOtherWrap.classList.add("hidden");
+  els.clarifyGuesses.classList.remove("hidden");
+  els.clarifySearch.value = "";
+  els.clarifyModal.classList.remove("hidden");
+}
+function closeClarify() {
+  clarifyTarget = null;
+  els.clarifyModal.classList.add("hidden");
+}
+function answerClarify(choice) {
+  if (!clarifyTarget) return;
+  const u = clarifyTarget;
+  closeClarify();
+  applyClarifyAnswer(u, choice);
+}
+els.clarifyOtherBtn.addEventListener("click", () => {
+  if (!clarifyTarget) return;
+  els.clarifyGuesses.classList.add("hidden");
+  els.clarifyOtherWrap.classList.remove("hidden");
+  buildClarifyList(clarifyTarget, "");
+  if (els.clarifySearch.focus) els.clarifySearch.focus();
+});
+els.clarifySearch.addEventListener("input", () => {
+  if (clarifyTarget) buildClarifyList(clarifyTarget, els.clarifySearch.value);
+});
+els.clarifyCloseBtn.addEventListener("click", closeClarify);
+els.clarifyModal.addEventListener("click", (e) => { if (e.target === els.clarifyModal) closeClarify(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && clarifyTarget) closeClarify();
+});
+updateSymbolDbLine();
 
 /* ---------- wiring ---------- */
 els.dropZone.addEventListener("click", () => els.fileInput.click());
