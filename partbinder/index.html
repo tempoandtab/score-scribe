@@ -76,8 +76,11 @@
   .hint { font-size: 13px; color: var(--muted); }
   .notetool:disabled { opacity: .45; cursor: not-allowed; }
   #noteStatus { font-size: 14px; color: var(--muted); margin: 10px 0 0; min-height: 20px; }
-  #notationDiv .pb-selected, #notationDiv .pb-selected path, #notationDiv .pb-selected ellipse {
-    fill: #c0392b !important; stroke: #c0392b !important; }
+  /* Selection highlight (Build 7): painted by abcjs itself — the engraver
+     fills the selected note/rest with the selectionColor render param
+     (#c0392b, the shade this rule used to paint by hand) and tags the
+     group .abcjs-note_selected. There is deliberately no app CSS paint
+     any more: one mechanism, one shade. */
   textarea#abcEditor { width: 100%; min-height: 130px; margin-top: 10px;
     font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px;
     padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
@@ -1431,10 +1434,12 @@ function syncMetaFields() {
 }
 function onMetaInput() {
   if (currentAbc == null) return;
-  currentAbc = setHeaderField(currentAbc, "T", els.titleInput.value.trim());
-  currentAbc = setHeaderField(currentAbc, "C", els.composerInput.value.trim());
-  setEditorValue(currentAbc);
-  renderScore();
+  let next = setHeaderField(currentAbc, "T", els.titleInput.value.trim());
+  next = setHeaderField(next, "C", els.composerInput.value.trim());
+  // a header edit shifts every body offset: keep the selection on the
+  // same note (by token index), and let the render ride the Editor's
+  // debounce while typing (commitAbc's deferred mode)
+  commitAbc(next, null, { preserveSelection: true, deferred: true });
 }
 els.titleInput.addEventListener("input", onMetaInput);
 els.composerInput.addEventListener("input", onMetaInput);
@@ -1450,9 +1455,14 @@ function setEditorValue(v) {
 els.editor.addEventListener("input", () => {
   currentAbc = els.editor.value;
   selectedNote = null;
-  clearScoreHighlight();
   syncMetaFields();
-  renderScore();
+  if (pbEditor) {
+    // the Editor owns rendering now and re-renders on its own change
+    // path (debounced); mirror the note list here so it stays live
+    els.noteSummary.innerHTML = summarizeAbc(currentAbc);
+  } else {
+    renderScore(); // fallback mode renders directly, as before
+  }
   updateNoteTools();
 });
 
@@ -1472,22 +1482,25 @@ const REST_TOKEN_RE = /^z([\d/]*)$/;
 let lastTune = null;        // tune object from the latest renderAbc
 let syncingEditorSel = false; // guard: our own setSelectionRange must not loop back
 
-/* ---------- score highlighting: exactly ONE mechanism (Build 6) ----------
-   Two paints used to coexist and each survived the other's clearing,
-   leaving a stale red note behind (Andrew's video: first note dark red,
-   tapped note bright red):
-   1. the app's .pb-selected class on the note/rest <g>, and
-   2. abcjs's OWN click selection — the real library paints the tapped
-      group with an inline fill attribute (its selectionColor) on the
-      same <g> (probe: investigate_build6.js, Q1 — after a real tap the
-      group carries fill="#ff0000", which the class-based clear never
-      touched).
-   Now there is one painter (paintScoreGroup), one tracked painted node
-   (paintedGroup), and clearScoreHighlight also sweeps abcjs's inline
-   fill back to the group's natural "currentColor". The tune API
-   fallback below only IDENTIFIES a node; it paints through the same
-   single function. */
-let paintedGroup = null;   // the one SVG group currently carrying .pb-selected
+/* ---------- score highlighting: abcjs paints, not us (Build 7) ----------
+   Builds 4–6 painted the selection ourselves (.pb-selected) and spent
+   two builds neutralizing abcjs's own tap paint, which coexisted with
+   ours. Build 7 hands painting to the library outright: the render
+   params below make notes/rests selectable and set selectionColor to
+   our shade (#c0392b), so the ONE highlight is the library's — an
+   inline fill on the selected group, which also carries the library's
+   .abcjs-note_selected class. With abcjs.Editor active the library
+   drives that paint from the textarea selection (its rangeHighlight);
+   in fallback mode the app drives the same rangeHighlight directly.
+   There is no app paint left to retire or sweep. */
+const NATIVE_RENDER_PARAMS = {
+  responsive: "resize",
+  selectTypes: ["note"],
+  add_classes: true,
+  selectionColor: "#c0392b",
+  clickListener: onScoreClick,
+};
+let pbEditor = null; // the abcjs.Editor instance, constructed at the end
 
 function scoreNoteGroups() {
   // abcjs 6.4 renders each note/rest as a <g data-name="note"|"rest"> group
@@ -1496,65 +1509,31 @@ function scoreNoteGroups() {
   if (!els.notationDiv || !els.notationDiv.querySelectorAll) return [];
   return els.notationDiv.querySelectorAll('g[data-name="note"], g[data-name="rest"]');
 }
-function sweepAbcjsPaint() {
-  // abcjs paints a tapped group itself (see above): an inline fill
-  // attribute that is not the group's natural "currentColor". Reset any
-  // such fill so abcjs's paint can never outlive the app's selection.
+/* Fallback-mode painting: the engraver's own range highlight — the same
+   mechanism the Editor drives internally. No-ops when the current tune
+   has no engraver (stub tunes in tests) or nothing is rendered. */
+function paintLibraryRange(start, end) {
   try {
-    scoreNoteGroups().forEach((g) => {
-      if (!g.getAttribute || !g.setAttribute) return;
-      const f = g.getAttribute("fill");
-      if (f && f !== "currentColor") g.setAttribute("fill", "currentColor");
-    });
+    if (lastTune && lastTune.engraver && lastTune.engraver.rangeHighlight)
+      lastTune.engraver.rangeHighlight(start, end);
   } catch { /* highlight is a nicety */ }
 }
+function clearLibraryPaint() { paintLibraryRange(0, 0); }
+/* Make the library's paint match selectedNote: with the Editor, telling
+   it the selection changed re-runs its range highlight from the
+   textarea range; without it, drive the engraver directly. */
+function syncPaintToSelection() {
+  if (!selectedNote) return;
+  if (pbEditor) { try { pbEditor.fireSelectionChanged(); } catch { /* non-fatal */ } }
+  else paintLibraryRange(selectedNote.start, selectedNote.end);
+}
+/* Kept names from the hand-painted era, now thin wrappers over the
+   library paint so every existing caller keeps working. */
+function highlightSelectedInScore() { syncPaintToSelection(); }
 function clearScoreHighlight() {
-  if (paintedGroup) {
-    try { paintedGroup.classList.remove("pb-selected"); } catch { /* detached node */ }
-    paintedGroup = null;
-  }
-  try {
-    document.querySelectorAll("#notationDiv .pb-selected")
-      .forEach((n) => n.classList.remove("pb-selected"));
-  } catch { /* nicety */ }
-  sweepAbcjsPaint();
-}
-function paintScoreGroup(el) {
-  // THE single painting function: clear everything, then paint at most
-  // one element and remember exactly which one it was.
-  clearScoreHighlight();
-  if (!el || !el.classList) return;
-  el.classList.add("pb-selected");
-  paintedGroup = el;
-}
-function identifyScoreEl() {
-  // Fallback IDENTIFICATION only (the tune API): returns the SVG node for
-  // the selected token; painting still happens in paintScoreGroup. In
-  // real abcjs 6.4.4, getElementFromChar returns the parsed element,
-  // which has NO .el of its own; the SVG group hangs off
-  // .abselem.elemset[0] — verified to be the same node as the
-  // document-order group (Build 4 Step 1).
-  if (!selectedNote || !lastTune || !lastTune.getElementFromChar) return null;
-  const found = lastTune.getElementFromChar(selectedNote.start);
-  if (!found) return null;
-  return (found.abselem && found.abselem.elemset && found.abselem.elemset[0])
-    || found.el || found.element || null;
-}
-function highlightSelectedInScore() {
-  if (!selectedNote) { clearScoreHighlight(); return; }
-  try {
-    // Primary, by construction: the k-th selectable token in the ABC is the
-    // k-th note/rest group in the rendered SVG — abcjs emits the groups in
-    // music order, the same order bodyTokens() scans the ABC (Build 4
-    // Step 1, checked on the sample, rest-bearing and two-staff ABC).
-    const toks = bodyTokens();
-    const idx = toks.findIndex((t) => t.start === selectedNote.start && t.end === selectedNote.end);
-    if (idx >= 0) {
-      const groups = scoreNoteGroups();
-      if (groups[idx]) { paintScoreGroup(groups[idx]); return; }
-    }
-    paintScoreGroup(identifyScoreEl());
-  } catch { clearScoreHighlight(); /* the status line still names the note */ }
+  // With the Editor, the paint follows the textarea range and is
+  // cleared by the next selection move; in fallback mode clear it here.
+  if (!pbEditor) clearLibraryPaint();
 }
 function scrollEditorToPos(pos) {
   // approximate: one textarea line per ABC line, ~19px per line at 14px font
@@ -1598,6 +1577,7 @@ function settleSelection(target, targetSeq) {
   if (!selectedNote) return;
   if (selectedNote.start === target.start && selectedNote.end === target.end) {
     setEditorRange(target.start, target.end);
+    syncPaintToSelection(); // Build 7: the library paint follows the range
     return;
   }
   if (lastFlipSeq > targetSeq && lastAppSeq <= targetSeq)
@@ -1688,15 +1668,116 @@ function setSelectedNote(sel, sourceEl, opts) {
   selectedNote = sel;
   selectionSeq++;
   if (inCursorSync) lastFlipSeq = selectionSeq; else lastAppSeq = selectionSeq;
-  if (sel) {
-    highlightSelectedInScore();
-    syncEditorSelectionToNote(opts);
-  } else {
-    clearScoreHighlight();
+  if (!sel) {
+    if (pbEditor) {
+      // the library paints from the textarea range: collapse it so
+      // nothing stays painted for a selection that no longer exists
+      setEditorRange(0, 0);
+      try { pbEditor.fireSelectionChanged(); } catch { /* non-fatal */ }
+    } else clearLibraryPaint();
+    updateNoteTools();
+    return;
   }
+  if (opts && opts.origin === "editor") {
+    // The library already moved: with the Editor its paint is done and
+    // the textarea range is the user's own — never rewrite it. In
+    // fallback mode the cursor sync still expands the range onto the
+    // token and paints it, as it always has.
+    if (!pbEditor) {
+      syncEditorSelectionToNote(opts);
+      paintLibraryRange(sel.start, sel.end);
+    }
+    updateNoteTools();
+    return;
+  }
+  syncEditorSelectionToNote(opts);
+  if (!(opts && opts.deferPaint)) syncPaintToSelection();
   updateNoteTools();
 }
+
+/* The Editor's selectionChangeCallback: the library reports the
+   textarea selection (a tap sets it to the tapped element's span; a
+   cursor move reports the cursor) — snap it to the token it belongs to
+   and make that the Note Editor's selection. Header lines, barlines
+   and whitespace leave the selection alone, exactly as the old
+   hand-rolled cursor sync did. Idempotent: when the reported span
+   already names the selected token this is a no-op, which is what
+   keeps the callback from looping with our own programmatic moves. */
+function onEditorSelectionChange(start, end) {
+  if (currentAbc == null || typeof start !== "number") return;
+  const tok = tokenAtSpan(start, end);
+  if (arrowHold) {
+    // The keyup that ends an intercepted arrow-key press makes the
+    // Editor re-report the selection from wherever the browser left
+    // the cursor — on device that can be a stale position (Build 6's
+    // gremlin), and the report would flip the selection back and undo
+    // the hop. A report that merely confirms the current selection is
+    // not the echo (and doesn't consume the hold); the first report
+    // that would FLIP the selection during the hold IS the echo:
+    // swallow it and consume the hold. Genuine placements never happen
+    // mid-keypress, and the fallback path consumes the hold in the
+    // textarea keyup listener instead (below).
+    if (!tok || !selectedNote || tok.start !== selectedNote.start || tok.end !== selectedNote.end) {
+      arrowHold = false;
+      return;
+    }
+  }
+  if (!tok) return;
+  if (!tok) return;
+  if (selectedNote && selectedNote.start === tok.start && selectedNote.end === tok.end) {
+    updateNoteTools();
+    return;
+  }
+  inCursorSync = true; // a cursor-driven flip, for settleSelection
+  setSelectedNote({ start: tok.start, end: tok.end, kind: tok.kind }, null, { origin: "editor" });
+  inCursorSync = false;
+}
+
+/* Snap a character span (abcjs's, possibly padded with an adjacent
+   separator space, or a bare cursor position) to the body token it
+   belongs to: strict overlap for a range, containment (either edge
+   inclusive) for a cursor. */
+function tokenAtSpan(start, end) {
+  const toks = bodyTokens();
+  if (start === end) return toks.find((t) => start >= t.start && start <= t.end) || null;
+  return toks.find((t) => t.start < end && t.end > start) || null;
+}
+
+/* The one write path for programmatic ABC changes (Build 7): mirror
+   the text into the textarea, resolve the selection by TOKEN INDEX
+   (spans shift when the text changes; the index doesn't), and flush —
+   through the Editor (fireChanged + a synchronous modelChanged, so
+   callers and tests see the new render immediately) or, in fallback
+   mode, a direct renderScore. opts.preserveSelection keeps the
+   currently selected note selected across the edit (Title/Composer
+   typing); opts.deferred skips the synchronous flush and lets the
+   Editor's own debounce render (per-keystroke header edits). */
+function commitAbc(newAbc, selectIdx, opts) {
+  opts = opts || {};
+  const prevIdx = selectedNote
+    ? bodyTokens().findIndex((t) => t.start === selectedNote.start && t.end === selectedNote.end)
+    : -1;
+  currentAbc = newAbc;
+  setEditorValue(newAbc);
+  const toks = bodyTokens();
+  const idx = selectIdx != null ? selectIdx : (opts.preserveSelection ? prevIdx : -1);
+  const tok = idx >= 0 && idx < toks.length ? toks[idx] : null;
+  if (tok) {
+    // model + range now; the flush below repaints from the range
+    setSelectedNote({ start: tok.start, end: tok.end, kind: tok.kind }, null, { deferPaint: true });
+  } else {
+    selectedNote = null;
+    setEditorRange(0, 0); // nothing selected: nothing may stay painted
+  }
+  if (pbEditor && opts.deferred) {
+    try { pbEditor.fireChanged(); } catch { /* non-fatal */ }
+  } else {
+    renderScore();
+  }
+  if (!tok) updateNoteTools();
+}
 function syncSelectionFromEditor() {
+  if (pbEditor) return; // the Editor's own callback owns cursor sync now
   if (syncingEditorSel || currentAbc == null || !els.editor) return;
   const pos = els.editor.selectionStart;
   if (typeof pos !== "number") return;
@@ -1706,12 +1787,17 @@ function syncSelectionFromEditor() {
   if (!tok) return;
   if (selectedNote && selectedNote.start === tok.start && selectedNote.end === tok.end) return;
   inCursorSync = true; // classify the change for settleSelection
-  setSelectedNote({ start: tok.start, end: tok.end, kind: tok.kind }, null);
+  setSelectedNote({ start: tok.start, end: tok.end, kind: tok.kind }, null, { origin: "editor" });
   inCursorSync = false;
 }
 els.editor.addEventListener("click", syncSelectionFromEditor);
 els.editor.addEventListener("select", syncSelectionFromEditor);
+els.editor.addEventListener("mousedown", () => { arrowHold = false; }); // a fresh gesture ends any arrow hold
 els.editor.addEventListener("keyup", () => {
+  // With the Editor active, its selectionChangeCallback consumes
+  // arrowHold itself (see onEditorSelectionChange); this listener is
+  // the fallback path's hold consumer + cursor sync.
+  if (pbEditor) return;
   // The keyup that ends an intercepted arrow-key press belongs to the
   // editor gesture, not to the user's cursor: skip exactly this one
   // sync and consume the hold. Any other keyup syncs normally.
@@ -1797,14 +1883,9 @@ function updateNoteTools() {
 }
 
 function replaceSelected(newToken) {
-  const { start, end, kind } = selectedNote;
-  currentAbc = currentAbc.slice(0, start) + newToken + currentAbc.slice(end);
-  setEditorValue(currentAbc);
-  selectedNote = { start, end: start + newToken.length, kind };
-  renderScore();
-  highlightSelectedInScore(null);
-  syncEditorSelectionToNote();
-  updateNoteTools();
+  const { start, end } = selectedNote;
+  const idx = bodyTokens().findIndex((t) => t.start === start && t.end === end);
+  commitAbc(currentAbc.slice(0, start) + newToken + currentAbc.slice(end), idx);
 }
 function stepSelected(delta) {
   if (!selectedNote || selectedNote.kind !== "note") return;
@@ -1849,14 +1930,8 @@ function restSelected() {
   const m = token.match(NOTE_TOKEN_RE);
   if (!m) return;
   const { start, end } = selectedNote;
-  const newToken = "z" + m[4];
-  currentAbc = currentAbc.slice(0, start) + newToken + currentAbc.slice(end);
-  setEditorValue(currentAbc);
-  selectedNote = { start, end: start + newToken.length, kind: "rest" };
-  renderScore();
-  highlightSelectedInScore(null);
-  syncEditorSelectionToNote();
-  updateNoteTools();
+  const idx = bodyTokens().findIndex((t) => t.start === start && t.end === end);
+  commitAbc(currentAbc.slice(0, start) + "z" + m[4] + currentAbc.slice(end), idx);
 }
 /* Add Note (Build 6): insert a note immediately AFTER the selected one,
    in the same measure. Pitch = the selected note's pitch (the user steps
@@ -1893,14 +1968,7 @@ function addNoteAfterSelected() {
   const sep = next && next.start === sel.end ? "" : " ";
   const newAbc = currentAbc.slice(0, sel.end) + sep + newToken + currentAbc.slice(sel.end);
   if (!validateAbc(newAbc) || !abcRendersOk(newAbc)) return; // never corrupt the score
-  currentAbc = newAbc;
-  setEditorValue(currentAbc);
-  const nStart = sel.end + sep.length;
-  selectedNote = { start: nStart, end: nStart + newToken.length, kind: "note" };
-  renderScore();
-  highlightSelectedInScore();
-  syncEditorSelectionToNote();
-  updateNoteTools();
+  commitAbc(newAbc, idx + 1); // the inserted note becomes the selection
 }
 function bodyTokens() {
   const start0 = bodyStartIndex(currentAbc);
@@ -2014,13 +2082,28 @@ function summarizeAbc(abc) {
 
 function renderScore() {
   if (currentAbc == null) return;
-  if (typeof ABCJS !== "undefined") {
-    const tunes = ABCJS.renderAbc(els.notationDiv, currentAbc, { responsive: "resize", clickListener: onScoreClick });
+  if (pbEditor) {
+    // The Editor owns rendering: hand it the text and flush its change
+    // path synchronously (its own debounce would render 300ms later;
+    // callers here need the new score now). editor.tunes is the parsed
+    // result — abcjs 6.4.4's Editor has no getTunes() method.
+    setEditorValue(currentAbc);
+    try {
+      pbEditor.fireChanged();
+      pbEditor.modelChanged();
+    } catch { /* fall through to the direct render below */ }
+    lastTune = (pbEditor.tunes && pbEditor.tunes[0]) || null;
+    if (!lastTune && typeof ABCJS !== "undefined") {
+      const tunes = ABCJS.renderAbc(els.notationDiv, currentAbc, NATIVE_RENDER_PARAMS);
+      lastTune = (tunes && tunes[0]) || null;
+    }
+  } else if (typeof ABCJS !== "undefined") {
+    const tunes = ABCJS.renderAbc(els.notationDiv, currentAbc, NATIVE_RENDER_PARAMS);
     lastTune = (tunes && tunes[0]) || null;
+    if (selectedNote) paintLibraryRange(selectedNote.start, selectedNote.end);
   } else {
     els.notationDiv.innerHTML = "<pre>" + currentAbc.replace(/</g, "&lt;") + "</pre>";
   }
-  paintedGroup = null; // the render just replaced the SVG; the old node is gone
   els.noteSummary.innerHTML = summarizeAbc(currentAbc);
 }
 
@@ -2069,6 +2152,7 @@ function renderResults(result) {
   setEditorValue(currentAbc);
   syncMetaFields();
   selectedNote = null;
+  setEditorRange(0, 0); // a fresh read starts with nothing selected or painted
   els.resultsCard.classList.remove("hidden");
   els.editorCard.classList.remove("hidden");
   renderScore();
@@ -2451,13 +2535,8 @@ function applyClarifyAnswer(u, choice) {
     // never corrupt the score: the answer only lands if the result still
     // validates and renders; otherwise it is record-only (saved above)
     if (newAbc && newAbc !== currentAbc && validateAbc(newAbc) && abcRendersOk(newAbc)) {
-      currentAbc = newAbc;
-      setEditorValue(currentAbc);
-      selectedNote = null;
-      clearScoreHighlight();
+      commitAbc(newAbc, null); // selection cleared, score re-rendered
       syncMetaFields();
-      renderScore();
-      updateNoteTools();
       changed = true;
     }
   }
@@ -2596,6 +2675,93 @@ els.sampleBtn.addEventListener("click", () => {
   img.onerror = () => setStatus("The built-in sample couldn't be loaded.");
   img.src = "data:image/jpeg;base64," + SAMPLE_JPEG_B64;
 });
+/* ---------- Build 7: wrap the Quick-Fix editor in abcjs.Editor ----------
+   The library now owns the render + selection sync for the editor: a
+   tap in the score sets the textarea selection (and paints the note),
+   a cursor move in the textarea paints the matching note, and its
+   selectionChangeCallback (onEditorSelectionChange, above) keeps the
+   Note Editor's model in step. Programmatic writes go through the
+   textarea + fireChanged(), as the Editor intends (commitAbc).
+   The constructor takes the textarea's ID STRING in abcjs 6.4.4 (an
+   element throws), and the parsed tunes live on editor.tunes — this
+   build has no getTunes(). Any failure leaves pbEditor null and the
+   app runs its fallback path with the same native params. */
+try {
+  if (typeof ABCJS !== "undefined" && ABCJS && typeof ABCJS.Editor === "function") {
+    pbEditor = new ABCJS.Editor("abcEditor", {
+      canvas_id: "notationDiv",
+      abcjsParams: NATIVE_RENDER_PARAMS,
+      selectionChangeCallback: onEditorSelectionChange,
+      onchange: () => { currentAbc = els.editor.value; },
+    });
+  }
+} catch { pbEditor = null; }
+
+/* ---------- Build 7: tap assist for off-target taps ----------
+   Phase 1 diagnosis (BUILD-REPORT.md): abcjs resolves a tap first by
+   the DOM target's selectable ancestor; only a tap landing OUTSIDE
+   every note group (the beam itself, the gaps between beamed eighths)
+   falls to its geometric search, which drops the tap entirely beyond
+   12 SVG units from a note's box and coin-flips between neighbours
+   inside it — with eighth-note boxes ~10 units wide on a ~30-unit
+   pitch, that is exactly where eighth taps go to die. The Editor does
+   not change that geometry, so: a pointer-down whose target is inside
+   a note/rest group is left entirely to the native path; one that
+   lands outside every group is claimed here when it falls within
+   reach of a notehead (the nearest head wins), and abcjs's own
+   resolution is stopped for that gesture so the two never disagree.
+   Taps far from every notehead pass through untouched. */
+function scorePointFromEvent(e) {
+  const src = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+  const svg = els.notationDiv && els.notationDiv.querySelector
+    ? els.notationDiv.querySelector("svg") : null;
+  if (svg && svg.getScreenCTM && svg.createSVGPoint) {
+    try {
+      const pt = svg.createSVGPoint();
+      pt.x = src.clientX; pt.y = src.clientY;
+      const m = svg.getScreenCTM();
+      if (m) { const p = pt.matrixTransform(m.inverse()); return { x: p.x, y: p.y }; }
+    } catch { /* fall through to offsets */ }
+  }
+  if (typeof src.offsetX === "number" && typeof src.offsetY === "number")
+    return { x: src.offsetX, y: src.offsetY };
+  return null;
+}
+function nearestTokenToPoint(pt) {
+  const groups = scoreNoteGroups();
+  const toks = bodyTokens();
+  if (!groups.length || groups.length !== toks.length) return null;
+  let best = null;
+  groups.forEach((g, i) => {
+    let head = null;
+    try { head = g.querySelector("path.abcjs-notehead") || g.querySelector("path"); } catch { /* stub DOMs */ }
+    if (!head || !head.getBBox) return;
+    let b;
+    try { b = head.getBBox(); } catch { return; }
+    const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+    const dx = pt.x - cx, dy = pt.y - cy;
+    const d = Math.hypot(dx, dy);
+    // reach: half an eighth-note pitch sideways, a head-to-beam span up
+    if (Math.abs(dx) <= 30 && Math.abs(dy) <= 36 && (!best || d < best.d))
+      best = { tok: toks[i], d };
+  });
+  return best ? best.tok : null;
+}
+function onScorePointerDown(e) {
+  if (currentAbc == null) return;
+  const t = e.target;
+  if (!t || !t.closest) return;
+  if (t.closest('g[data-name="note"], g[data-name="rest"]')) return; // native path owns it
+  const pt = scorePointFromEvent(e);
+  if (!pt) return;
+  const tok = nearestTokenToPoint(pt);
+  if (!tok) return; // too far from any notehead: abcjs's own call stands
+  e.stopPropagation(); // keep abcjs's geometric guess out of this gesture
+  setSelectedNote({ start: tok.start, end: tok.end, kind: tok.kind }, null, { reveal: true });
+}
+els.notationDiv.addEventListener("mousedown", onScorePointerDown, true);
+els.notationDiv.addEventListener("touchstart", onScorePointerDown, { capture: true, passive: true });
+
 updateNoteTools(); // note tools start greyed out, until a note is selected
 </script>
 </body>
