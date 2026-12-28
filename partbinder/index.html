@@ -1720,14 +1720,33 @@ els.octUpBtn.addEventListener("click", () => stepSelected(12));
 els.lenDoubleBtn.addEventListener("click", () => scaleLenSelected(2));
 els.lenHalfBtn.addEventListener("click", () => scaleLenSelected(0.5));
 els.restBtn.addEventListener("click", restSelected);
+/* Arrow keys drive the Note Editor (Build 5). The pre-Build-5 handler
+   bailed out whenever focus was in ANY input/textarea — but Build 4 leaves
+   focus in the ABC textarea after a score tap, so on the device the arrows
+   just moved the text cursor and the hint's promise was false. Now, with a
+   note selected, the arrows step/hop from the textarea AND the page body,
+   reusing the buttons' own code paths (stepSelected / selectAdjacent);
+   after each move the selection sync re-selects the correct token text,
+   so the native cursor move is prevented rather than duplicated.
+   Exemptions: no selection (arrows behave normally everywhere), Cmd/Ctrl/
+   Alt held (native meaning), the clarification modal open (arrows belong
+   to it), focus in the Title/Composer fields (their text cursor), or any
+   other form field. */
 document.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown" &&
+      e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   if (!selectedNote) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (els.clarifyModal && !els.clarifyModal.classList.contains("hidden")) return;
   const t = e.target;
-  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-  if (e.key === "ArrowUp") { e.preventDefault(); stepSelected(1); }
-  else if (e.key === "ArrowDown") { e.preventDefault(); stepSelected(-1); }
-  else if (e.key === "ArrowRight") { e.preventDefault(); selectAdjacent(1); }
-  else if (e.key === "ArrowLeft") { e.preventDefault(); selectAdjacent(-1); }
+  if (t === els.titleInput || t === els.composerInput) return;
+  if (t && t !== els.editor &&
+      (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+  e.preventDefault();
+  if (e.key === "ArrowUp") stepSelected(1);
+  else if (e.key === "ArrowDown") stepSelected(-1);
+  else if (e.key === "ArrowRight") selectAdjacent(1);
+  else selectAdjacent(-1);
 });
 
 /* ---------- per-measure note list, regenerated from the ABC on each render ---------- */
