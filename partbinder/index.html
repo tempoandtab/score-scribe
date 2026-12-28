@@ -28,7 +28,16 @@
   nav.modes .soon { font-size: 11px; color: #93a3b8; margin-left: 6px; }
   main { max-width: 980px; margin: 0 auto; padding: 18px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-          padding: 18px; margin-bottom: 16px; }
+          padding: 18px; margin-bottom: 16px; scroll-margin-top: 60px; }
+  #sectionNav { position: sticky; top: 0; z-index: 30; display: flex; gap: 8px;
+    flex-wrap: nowrap; overflow-x: auto; padding: 10px 2px; margin-bottom: 8px;
+    background: var(--bg); }
+  #sectionNav a { flex: 0 0 auto; text-decoration: none; color: var(--accent);
+    background: var(--card); border: 1px solid var(--line); border-radius: 999px;
+    padding: 6px 14px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+  #sectionNav a:active { background: #eaf1fe; }
+  #addDurSel { font-size: 15px; padding: 8px 10px; border: 1px solid var(--line);
+    border-radius: 8px; background: #fff; }
   .card h2 { margin: 0 0 8px 0; font-size: 17px; }
   .guidance { background: var(--warn-bg); border: 1px solid var(--warn-line);
               border-radius: 10px; padding: 12px 14px; font-size: 14.5px; line-height: 1.5; }
@@ -106,6 +115,12 @@
   </nav>
 </header>
 <main>
+  <nav id="sectionNav" aria-label="Sections">
+    <a href="#inputCard">1 · Add page</a>
+    <a href="#resultsCard">2 · Your part</a>
+    <a href="#editorCard">3 · Fix it up</a>
+    <a href="#unknownsCard">4 · Not sure</a>
+  </nav>
   <section class="card" id="inputCard">
     <h2>1. Add your filled-in template page</h2>
     <div class="guidance">
@@ -183,6 +198,14 @@
       <button id="lenDoubleBtn" class="ghost notetool" type="button">Length &times;2</button>
       <button id="lenHalfBtn" class="ghost notetool" type="button">Length &divide;2</button>
       <button id="restBtn" class="ghost notetool" type="button">Replace with Rest</button>
+      <button id="addNoteBtn" class="ghost notetool" type="button">&#43; Add Note</button>
+      <select id="addDurSel" class="notetool" aria-label="Duration for the added note">
+        <option value="whole">Whole</option>
+        <option value="half">Half</option>
+        <option value="quarter" selected>Quarter</option>
+        <option value="eighth">Eighth</option>
+        <option value="sixteenth">Sixteenth</option>
+      </select>
     </div>
     <p id="noteStatus">Tap a note in the score to select it.</p>
     <details id="editorDetails" style="margin-top:14px">
@@ -1198,7 +1221,7 @@ const els = {
   stepDownBtn: $("stepDownBtn"), stepUpBtn: $("stepUpBtn"),
   octDownBtn: $("octDownBtn"), octUpBtn: $("octUpBtn"),
   lenDoubleBtn: $("lenDoubleBtn"), lenHalfBtn: $("lenHalfBtn"),
-  restBtn: $("restBtn"),
+  restBtn: $("restBtn"), addNoteBtn: $("addNoteBtn"), addDurSel: $("addDurSel"),
   editorDetails: $("editorDetails"), symbolDbLine: $("symbolDbLine"),
   clarifyModal: $("clarifyModal"), clarifyCrop: $("clarifyCrop"),
   clarifyContext: $("clarifyContext"), clarifyGuesses: $("clarifyGuesses"),
@@ -1410,13 +1433,20 @@ function onMetaInput() {
   if (currentAbc == null) return;
   currentAbc = setHeaderField(currentAbc, "T", els.titleInput.value.trim());
   currentAbc = setHeaderField(currentAbc, "C", els.composerInput.value.trim());
-  els.editor.value = currentAbc;
+  setEditorValue(currentAbc);
   renderScore();
 }
 els.titleInput.addEventListener("input", onMetaInput);
 els.composerInput.addEventListener("input", onMetaInput);
 
 /* ---------- Quick-Fix ABC editor ---------- */
+// Assign the textarea's text only when it actually changes: rewriting
+// .value (even with identical text) can reset the textarea's selection
+// and scroll position on mobile browsers, which the selection sync then
+// reads as "the cursor is at the start" (Build 6, Defect 2).
+function setEditorValue(v) {
+  if (els.editor && els.editor.value !== v) els.editor.value = v;
+}
 els.editor.addEventListener("input", () => {
   currentAbc = els.editor.value;
   selectedNote = null;
@@ -1442,16 +1472,23 @@ const REST_TOKEN_RE = /^z([\d/]*)$/;
 let lastTune = null;        // tune object from the latest renderAbc
 let syncingEditorSel = false; // guard: our own setSelectionRange must not loop back
 
-function clearScoreHighlight() {
-  document.querySelectorAll("#notationDiv .pb-selected")
-    .forEach((n) => n.classList.remove("pb-selected"));
-}
-function paintHighlight(el) {
-  if (!el) return;
-  if (el.classList) { el.classList.add("pb-selected"); return; }
-  if (el.el) { paintHighlight(el.el); return; }
-  if (typeof el.length === "number") for (let i = 0; i < el.length; i++) paintHighlight(el[i]);
-}
+/* ---------- score highlighting: exactly ONE mechanism (Build 6) ----------
+   Two paints used to coexist and each survived the other's clearing,
+   leaving a stale red note behind (Andrew's video: first note dark red,
+   tapped note bright red):
+   1. the app's .pb-selected class on the note/rest <g>, and
+   2. abcjs's OWN click selection — the real library paints the tapped
+      group with an inline fill attribute (its selectionColor) on the
+      same <g> (probe: investigate_build6.js, Q1 — after a real tap the
+      group carries fill="#ff0000", which the class-based clear never
+      touched).
+   Now there is one painter (paintScoreGroup), one tracked painted node
+   (paintedGroup), and clearScoreHighlight also sweeps abcjs's inline
+   fill back to the group's natural "currentColor". The tune API
+   fallback below only IDENTIFIES a node; it paints through the same
+   single function. */
+let paintedGroup = null;   // the one SVG group currently carrying .pb-selected
+
 function scoreNoteGroups() {
   // abcjs 6.4 renders each note/rest as a <g data-name="note"|"rest"> group
   // in document order = music order (verified against the real library in
@@ -1459,9 +1496,52 @@ function scoreNoteGroups() {
   if (!els.notationDiv || !els.notationDiv.querySelectorAll) return [];
   return els.notationDiv.querySelectorAll('g[data-name="note"], g[data-name="rest"]');
 }
-function highlightSelectedInScore() {
+function sweepAbcjsPaint() {
+  // abcjs paints a tapped group itself (see above): an inline fill
+  // attribute that is not the group's natural "currentColor". Reset any
+  // such fill so abcjs's paint can never outlive the app's selection.
+  try {
+    scoreNoteGroups().forEach((g) => {
+      if (!g.getAttribute || !g.setAttribute) return;
+      const f = g.getAttribute("fill");
+      if (f && f !== "currentColor") g.setAttribute("fill", "currentColor");
+    });
+  } catch { /* highlight is a nicety */ }
+}
+function clearScoreHighlight() {
+  if (paintedGroup) {
+    try { paintedGroup.classList.remove("pb-selected"); } catch { /* detached node */ }
+    paintedGroup = null;
+  }
+  try {
+    document.querySelectorAll("#notationDiv .pb-selected")
+      .forEach((n) => n.classList.remove("pb-selected"));
+  } catch { /* nicety */ }
+  sweepAbcjsPaint();
+}
+function paintScoreGroup(el) {
+  // THE single painting function: clear everything, then paint at most
+  // one element and remember exactly which one it was.
   clearScoreHighlight();
-  if (!selectedNote) return;
+  if (!el || !el.classList) return;
+  el.classList.add("pb-selected");
+  paintedGroup = el;
+}
+function identifyScoreEl() {
+  // Fallback IDENTIFICATION only (the tune API): returns the SVG node for
+  // the selected token; painting still happens in paintScoreGroup. In
+  // real abcjs 6.4.4, getElementFromChar returns the parsed element,
+  // which has NO .el of its own; the SVG group hangs off
+  // .abselem.elemset[0] — verified to be the same node as the
+  // document-order group (Build 4 Step 1).
+  if (!selectedNote || !lastTune || !lastTune.getElementFromChar) return null;
+  const found = lastTune.getElementFromChar(selectedNote.start);
+  if (!found) return null;
+  return (found.abselem && found.abselem.elemset && found.abselem.elemset[0])
+    || found.el || found.element || null;
+}
+function highlightSelectedInScore() {
+  if (!selectedNote) { clearScoreHighlight(); return; }
   try {
     // Primary, by construction: the k-th selectable token in the ABC is the
     // k-th note/rest group in the rendered SVG — abcjs emits the groups in
@@ -1471,72 +1551,143 @@ function highlightSelectedInScore() {
     const idx = toks.findIndex((t) => t.start === selectedNote.start && t.end === selectedNote.end);
     if (idx >= 0) {
       const groups = scoreNoteGroups();
-      if (groups[idx] && groups[idx].classList) {
-        groups[idx].classList.add("pb-selected");
-        return;
-      }
+      if (groups[idx]) { paintScoreGroup(groups[idx]); return; }
     }
-    // Fallback: the tune API. In real abcjs 6.4.4, getElementFromChar
-    // returns the parsed element, which has NO .el of its own (the
-    // pre-Build-4 code painted exactly nothing through it); the SVG group
-    // hangs off .abselem.elemset[0] — verified to be the same node as the
-    // document-order group above.
-    if (lastTune && lastTune.getElementFromChar) {
-      const found = lastTune.getElementFromChar(selectedNote.start);
-      const el = found && ((found.abselem && found.abselem.elemset && found.abselem.elemset[0])
-        || found.el || found.element || null);
-      paintHighlight(el);
-    }
-  } catch { /* highlight is a nicety; the status line still names the note */ }
+    paintScoreGroup(identifyScoreEl());
+  } catch { clearScoreHighlight(); /* the status line still names the note */ }
 }
 function scrollEditorToPos(pos) {
   // approximate: one textarea line per ABC line, ~19px per line at 14px font
   const lineIdx = currentAbc.slice(0, pos).split("\n").length - 1;
   els.editor.scrollTop = Math.max(0, lineIdx * 19 - 38);
 }
+/* Cursor-sync scoping (Build 6, Defects 2+3): the textarea's
+   click/keyup/select listeners re-derive the selection from wherever
+   the textarea cursor sits. That must only happen for genuine user
+   cursor placement — not for the keyup that ends an intercepted
+   arrow-key press. On the iPad the range the app sets during a hop is
+   not always the range the browser reports a beat later (the focus
+   call in this path used to reset it to the start of the text), and a
+   keyup sync reading that stale cursor re-selected the first token —
+   undoing every hop, while stepping survived only because it rewrites
+   the whole text. Two-part fix: the sync below now focuses BEFORE
+   setting the range and re-asserts the range in a deferred tick, and
+   the arrow-key handler sets arrowHold so the keyup listener skips
+   exactly the one sync that belongs to that key press (the hold is
+   consumed by that keyup, never by click/select syncs). */
+let arrowHold = false;
+/* Selection sequencing for the deferred settle (below): every
+   selection change gets a sequence number, classified as app-driven
+   (tap, hop, step, edit — lastAppSeq) or cursor-driven (a flip from
+   syncSelectionFromEditor — lastFlipSeq). A settle restores its note
+   only when the current selection is a cursor flip that came after
+   its own action AND no app-driven action has superseded that note
+   since — a stale settle from an older gesture must never resurrect
+   its note; newer actions always win. */
+let selectionSeq = 0;
+let lastAppSeq = 0;
+let lastFlipSeq = 0;
+let inCursorSync = false;
+function settleSelection(target, targetSeq) {
+  // The deferred half of every programmatic selection move: put the
+  // textarea range on the target token — and if a cursor-sync echo
+  // flipped the selection itself inside the window (the range it read
+  // was one the browser had just reset, per Defect 2), restore the
+  // app's note. Runs one tick after the move, when the browser's own
+  // selection side-effects have already happened.
+  if (!selectedNote) return;
+  if (selectedNote.start === target.start && selectedNote.end === target.end) {
+    setEditorRange(target.start, target.end);
+    return;
+  }
+  if (lastFlipSeq > targetSeq && lastAppSeq <= targetSeq)
+    setSelectedNote({ start: target.start, end: target.end, kind: target.kind }, null);
+}
+function pageScrollPos() {
+  try { return { x: window.scrollX || 0, y: window.scrollY || 0 }; }
+  catch { return { x: 0, y: 0 }; }
+}
+function restorePageScroll(p) {
+  // focusing the textarea makes mobile Safari scroll it into view; the
+  // user tapped a note in the score, so the PAGE stays where it was.
+  try { window.scrollTo(p.x, p.y); } catch { /* nicety */ }
+}
+function focusNoScroll(el) {
+  try { el.focus({ preventScroll: true }); return; }
+  catch { /* engines without the options argument */ }
+  try { el.focus(); } catch { /* nicety */ }
+}
+function setEditorRange(a, b) {
+  if (!els.editor || !els.editor.setSelectionRange) return;
+  syncingEditorSel = true;
+  try { els.editor.setSelectionRange(a, b); } catch { /* nicety */ }
+  syncingEditorSel = false;
+}
 function syncEditorSelectionToNote(opts) {
   if (!selectedNote || !els.editor) return;
   const reveal = !!(opts && opts.reveal);
   try {
     const ed = els.editor;
+    const target = { start: selectedNote.start, end: selectedNote.end, kind: selectedNote.kind };
+    const targetSeq = selectionSeq; // the action that owns this sync just ran
     if (reveal) {
-      // Score tap (Build 4): iOS Safari paints a textarea selection only
-      // when the textarea is laid out (panel open) and focused — the
-      // pre-Build-4 code set the range on a collapsed, unfocused textarea,
-      // where the selection exists but is never painted. Open the panel
-      // first, then focus with readOnly set (focus paints the selection
-      // without summoning the keyboard), set the range after layout, and
-      // restore editability on the next tick.
+      // Score tap (Build 4, reworked in Build 6): iOS Safari paints a
+      // textarea selection only when the textarea is laid out (panel
+      // open) and focused — the pre-Build-4 code set the range on a
+      // collapsed, unfocused textarea, where the selection exists but is
+      // never painted. Open the panel first, then focus with readOnly
+      // set (focus paints the selection without summoning the keyboard).
+      // Build 6: focusing also SCROLLS the page on device, and the
+      // focus/readOnly dance can leave the reported range at the start
+      // of the text — so the page scroll is captured and restored, and
+      // the range is set LAST, again after the readOnly restore, in the
+      // deferred tick. Nothing else in the app ever sets readOnly, so
+      // restoring is simply "editable again" (a captured-value restore
+      // would break if two reveals landed in the same task).
       if (els.editorDetails && !els.editorDetails.open) els.editorDetails.open = true;
-      // Nothing else in the app ever sets readOnly, so restore is simply
-      // "editable again" — restoring a captured value would break if two
-      // reveals ever landed in the same task (the second would capture
-      // readOnly=true from the first and put it back).
+      const scroll = pageScrollPos();
       ed.readOnly = true;
-      if (ed.focus) ed.focus();
-      syncingEditorSel = true;
-      if (ed.setSelectionRange) ed.setSelectionRange(selectedNote.start, selectedNote.end);
-      syncingEditorSel = false;
-      scrollEditorToPos(selectedNote.start);
-      setTimeout(() => { try { ed.readOnly = false; } catch { /* noop */ } }, 0);
+      focusNoScroll(ed);
+      restorePageScroll(scroll);
+      setEditorRange(target.start, target.end);
+      scrollEditorToPos(target.start);
+      restorePageScroll(scroll);
+      setTimeout(() => {
+        try { ed.readOnly = false; } catch { /* noop */ }
+        // set the selection LAST: whatever the focus or the readOnly
+        // flip did to the range (or, via a stray cursor-sync, to the
+        // selection) has already happened by now — settle on the target.
+        settleSelection(target, targetSeq);
+        restorePageScroll(scroll);
+      }, 0);
       return;
     }
-    if (ed.setSelectionRange) {
-      syncingEditorSel = true;
-      ed.setSelectionRange(selectedNote.start, selectedNote.end);
-      syncingEditorSel = false;
-    }
-    // Focus + scroll only when the Quick-Fix panel is already open: yanking
-    // focus (and the iPad keyboard) on every score tap would be hostile.
-    // The selection range is set either way, so opening the panel reveals it.
+    // Focus BEFORE setting the range when the panel is open (Build 6):
+    // the old order set the range first and focused after, and the focus
+    // call is what reset the range on device — the hop that relied on
+    // this path never survived it. (And never re-focus an already
+    // focused editor: on some browsers even that resets the range.)
+    // Focus + scroll only when the Quick-Fix panel is already open:
+    // yanking focus (and the iPad keyboard) on every editor action
+    // would be hostile. The range is set either way, so opening the
+    // panel reveals it.
     if (els.editorDetails && els.editorDetails.open) {
-      if (ed.focus) ed.focus();
-      scrollEditorToPos(selectedNote.start);
+      let alreadyFocused = false;
+      try { alreadyFocused = document.activeElement === ed; } catch { /* stub DOMs */ }
+      if (!alreadyFocused) focusNoScroll(ed);
+      scrollEditorToPos(target.start);
     }
+    setEditorRange(target.start, target.end);
+    // Deferred settle, same reasoning as the reveal: if the browser
+    // moved the range (or a cursor-sync echo flipped the selection)
+    // around the focus, put both back once things settle.
+    setTimeout(() => settleSelection(target, targetSeq), 0);
   } catch { /* selection sync is a nicety */ }
 }
 function setSelectedNote(sel, sourceEl, opts) {
   selectedNote = sel;
+  selectionSeq++;
+  if (inCursorSync) lastFlipSeq = selectionSeq; else lastAppSeq = selectionSeq;
   if (sel) {
     highlightSelectedInScore();
     syncEditorSelectionToNote(opts);
@@ -1554,11 +1705,19 @@ function syncSelectionFromEditor() {
   // current selection alone rather than clearing it erratically.
   if (!tok) return;
   if (selectedNote && selectedNote.start === tok.start && selectedNote.end === tok.end) return;
+  inCursorSync = true; // classify the change for settleSelection
   setSelectedNote({ start: tok.start, end: tok.end, kind: tok.kind }, null);
+  inCursorSync = false;
 }
 els.editor.addEventListener("click", syncSelectionFromEditor);
-els.editor.addEventListener("keyup", syncSelectionFromEditor);
 els.editor.addEventListener("select", syncSelectionFromEditor);
+els.editor.addEventListener("keyup", () => {
+  // The keyup that ends an intercepted arrow-key press belongs to the
+  // editor gesture, not to the user's cursor: skip exactly this one
+  // sync and consume the hold. Any other keyup syncs normally.
+  if (arrowHold) { arrowHold = false; return; }
+  syncSelectionFromEditor();
+});
 
 function onScoreClick(abcElem, tuneNumber, classes, analysis, drag, mouseEvent) {
   if (!abcElem) return;
@@ -1626,13 +1785,21 @@ function updateNoteTools() {
   els.lenDoubleBtn.disabled = !has;
   els.lenHalfBtn.disabled = !has;
   els.restBtn.disabled = !isNote;
+  els.addNoteBtn.disabled = !has;
+  if (has && els.addDurSel) {
+    // the Add Note duration defaults to the selected note's own duration
+    // (the user can still pick another from the dropdown)
+    const units = tokenLenUnits(currentAbc.slice(selectedNote.start, selectedNote.end));
+    const name = ({ 4: "whole", 2: "half", 1: "quarter", 0.5: "eighth", 0.25: "sixteenth" })[units];
+    if (name) els.addDurSel.value = name;
+  }
   els.noteStatus.textContent = has ? describeSelected() : "Tap a note in the score to select it.";
 }
 
 function replaceSelected(newToken) {
   const { start, end, kind } = selectedNote;
   currentAbc = currentAbc.slice(0, start) + newToken + currentAbc.slice(end);
-  els.editor.value = currentAbc;
+  setEditorValue(currentAbc);
   selectedNote = { start, end: start + newToken.length, kind };
   renderScore();
   highlightSelectedInScore(null);
@@ -1684,10 +1851,54 @@ function restSelected() {
   const { start, end } = selectedNote;
   const newToken = "z" + m[4];
   currentAbc = currentAbc.slice(0, start) + newToken + currentAbc.slice(end);
-  els.editor.value = currentAbc;
+  setEditorValue(currentAbc);
   selectedNote = { start, end: start + newToken.length, kind: "rest" };
   renderScore();
   highlightSelectedInScore(null);
+  syncEditorSelectionToNote();
+  updateNoteTools();
+}
+/* Add Note (Build 6): insert a note immediately AFTER the selected one,
+   in the same measure. Pitch = the selected note's pitch (the user steps
+   it into place afterwards); for a selected rest, the pitch of the last
+   pitched note before it, else the staff's middle line (B4). Duration
+   comes from the dropdown beside the button, which updateNoteTools
+   defaults to the selected note's duration. Beaming: the emitter's
+   2-beat grouping runs at read time and is not re-run for manual edits,
+   so the insertion preserves the local grouping instead — if the next
+   token starts immediately after the selected one (they were beamed
+   together), the new note is written adjacent too and joins the beam;
+   otherwise it is space-separated, starting its own group. The result
+   must pass the clarification flow's validation before it lands. */
+function addNoteAfterSelected() {
+  if (!selectedNote) return;
+  const toks = bodyTokens();
+  const idx = toks.findIndex((t) => t.start === selectedNote.start && t.end === selectedNote.end);
+  if (idx < 0) return;
+  const sel = toks[idx];
+  const pitchOf = (t) => {
+    const m = currentAbc.slice(t.start, t.end).match(CLARIFY_NOTE_RE);
+    return m ? m[2] + m[3] + m[4] : null; // accidental + letter + octave marks
+  };
+  let pitchPart = sel.kind === "note" ? pitchOf(sel) : null;
+  if (!pitchPart) {
+    for (let i = idx - 1; i >= 0; i--) {
+      if (toks[i].kind === "note") { pitchPart = pitchOf(toks[i]); if (pitchPart) break; }
+    }
+  }
+  if (!pitchPart) pitchPart = "B"; // middle line of the treble staff
+  const durName = els.addDurSel ? els.addDurSel.value : "quarter";
+  const newToken = pitchPart + (ABC_DUR[durName] || "");
+  const next = toks[idx + 1];
+  const sep = next && next.start === sel.end ? "" : " ";
+  const newAbc = currentAbc.slice(0, sel.end) + sep + newToken + currentAbc.slice(sel.end);
+  if (!validateAbc(newAbc) || !abcRendersOk(newAbc)) return; // never corrupt the score
+  currentAbc = newAbc;
+  setEditorValue(currentAbc);
+  const nStart = sel.end + sep.length;
+  selectedNote = { start: nStart, end: nStart + newToken.length, kind: "note" };
+  renderScore();
+  highlightSelectedInScore();
   syncEditorSelectionToNote();
   updateNoteTools();
 }
@@ -1720,6 +1931,7 @@ els.octUpBtn.addEventListener("click", () => stepSelected(12));
 els.lenDoubleBtn.addEventListener("click", () => scaleLenSelected(2));
 els.lenHalfBtn.addEventListener("click", () => scaleLenSelected(0.5));
 els.restBtn.addEventListener("click", restSelected);
+els.addNoteBtn.addEventListener("click", addNoteAfterSelected);
 /* Arrow keys drive the Note Editor (Build 5). The pre-Build-5 handler
    bailed out whenever focus was in ANY input/textarea — but Build 4 leaves
    focus in the ABC textarea after a score tap, so on the device the arrows
@@ -1742,6 +1954,11 @@ document.addEventListener("keydown", (e) => {
   if (t === els.titleInput || t === els.composerInput) return;
   if (t && t !== els.editor &&
       (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+  // Hold the cursor-sync for the rest of this key gesture (Build 6): the
+  // keyup that follows must not re-derive the selection from the
+  // textarea cursor, which on device may still sit at the start of the
+  // text — that re-derivation is what used to undo every hop.
+  arrowHold = true;
   e.preventDefault();
   if (e.key === "ArrowUp") stepSelected(1);
   else if (e.key === "ArrowDown") stepSelected(-1);
@@ -1803,6 +2020,7 @@ function renderScore() {
   } else {
     els.notationDiv.innerHTML = "<pre>" + currentAbc.replace(/</g, "&lt;") + "</pre>";
   }
+  paintedGroup = null; // the render just replaced the SVG; the old node is gone
   els.noteSummary.innerHTML = summarizeAbc(currentAbc);
 }
 
@@ -1848,7 +2066,7 @@ function renderResults(result) {
   lastClef = els.clefSel.value || "treble";
   currentUnknowns = result.unknowns.map((u) => ({ ...u, answered: false, _canvas: null }));
   currentAbc = notesToAbc(result, els.clefSel.value, els.timeSel.value);
-  els.editor.value = currentAbc;
+  setEditorValue(currentAbc);
   syncMetaFields();
   selectedNote = null;
   els.resultsCard.classList.remove("hidden");
@@ -2234,7 +2452,7 @@ function applyClarifyAnswer(u, choice) {
     // validates and renders; otherwise it is record-only (saved above)
     if (newAbc && newAbc !== currentAbc && validateAbc(newAbc) && abcRendersOk(newAbc)) {
       currentAbc = newAbc;
-      els.editor.value = currentAbc;
+      setEditorValue(currentAbc);
       selectedNote = null;
       clearScoreHighlight();
       syncMetaFields();
