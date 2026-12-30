@@ -15,7 +15,7 @@
          background: var(--bg); color: var(--ink); }
   header.appbar { background: var(--card); border-bottom: 1px solid var(--line);
                   padding: 10px 18px 0 18px; }
-  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
   .brand h1 { font-size: 22px; margin: 0; letter-spacing: .2px; }
   .brand span { color: var(--muted); font-size: 13px; }
   nav.modes { display: flex; gap: 6px; margin-top: 10px; }
@@ -140,15 +140,65 @@
     body.mode-scan .card { border: none; padding: 0; }
     body.mode-scan #scanPaper { overflow: visible; }
   }
+  /* ---------- Color Coder mode (Build 9) ---------- */
+  #brandNotey { height: 44px; width: auto; display: block; }
+  .ccColors { display: flex; gap: 12px; flex-wrap: wrap; }
+  .ccColorField { display: flex; flex-direction: column; align-items: center;
+    gap: 4px; font-size: 12px; font-weight: 600; }
+  #ccColorPickers input[type="color"] { width: 44px; height: 34px;
+    border: 1px solid var(--line); border-radius: 8px; padding: 2px;
+    background: #fff; cursor: pointer; }
+  .ccToggles { gap: 8px 18px; }
+  .ccToggle { display: flex; align-items: center; gap: 7px; font-size: 14px;
+    cursor: pointer; }
+  .ccToggle input { width: 17px; height: 17px; accent-color: var(--accent); }
+  #ccDropZone { border: 2px dashed #a9bcd4; border-radius: 10px;
+    padding: 12px 14px; font-size: 14px; color: var(--muted);
+    background: #fff; margin-top: 14px; }
+  #ccDropZone.over { border-color: var(--accent); color: var(--ink); background: #eaf1fe; }
+  #ccStatus { font-size: 13.5px; color: var(--muted); margin: 2px 0 10px; min-height: 20px; }
+  #ccStatus .warn { color: #b3261e; font-weight: 700; }
+  #ccScoreWrap { position: relative; border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px; overflow-x: auto; background: #fff; }
+  #ccOverlayLayer { position: absolute; inset: 0; pointer-events: none; }
+  .ccFingerLabel { position: absolute; transform: translateX(-50%);
+    font-weight: 800; font-size: 15px; line-height: 1;
+    text-shadow: 0 1px 0 #fff, 0 -1px 0 #fff, 1px 0 0 #fff, -1px 0 0 #fff; }
+  .ccNameLabel { position: absolute; transform: translateX(-50%);
+    font-weight: 600; font-size: 11px; color: #333; line-height: 1;
+    text-shadow: 0 1px 0 #fff, 0 -1px 0 #fff, 1px 0 0 #fff, -1px 0 0 #fff; }
+  .ccOpenHalo { position: absolute; transform: translate(-50%, -50%);
+    border: 3px solid gold; border-radius: 50%; opacity: .85; }
+  .ccOorLabel { position: absolute; transform: translateX(-50%);
+    font-weight: 800; font-size: 13px; color: #b3261e; line-height: 1; }
+  #ccNoteStrip { font-size: 13px; margin-bottom: 6px; }
+  #ccNoteStrip h2 { font-size: 14px; margin: 10px 0 6px; }
+  .ccChip { display: inline-flex; align-items: center; gap: 5px;
+    border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px 3px 5px;
+    margin: 0 5px 6px 0; background: #fff; }
+  .ccDot { width: 13px; height: 13px; border-radius: 50%; display: inline-block;
+    border: 1px solid rgba(0,0,0,.25); }
+  .ccChip.oor { border-color: #b3261e; color: #b3261e; font-weight: 700; }
+  @media print {
+    body.mode-coder header.appbar, body.mode-coder #writeMode,
+    body.mode-coder #scanMode, body.mode-coder .cc-noprint,
+    body.mode-coder footer { display: none !important; }
+    body.mode-coder { background: #fff; }
+    body.mode-coder main { padding: 0; max-width: none; }
+    body.mode-coder .card { border: none; padding: 0; }
+    body.mode-coder #ccScoreWrap { border: none; margin: 0; padding: 0; overflow: visible; }
+    body.mode-coder #ccStatus { display: none; }
+  }
   footer { color: var(--muted); font-size: 12.5px; text-align: center; padding: 8px 18px 26px; }
 </style>
 </head>
 <body class="mode-write">
 <header class="appbar">
-  <div class="brand"><h1>PartBinder</h1><span>handwritten parts, read neatly</span></div>
+  <div class="brand"><img id="brandNotey" src="data:image/jpeg;base64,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" alt="Notey, the PartBinder mascot"><h1>PartBinder</h1><span>handwritten parts, read neatly</span></div>
   <nav class="modes" aria-label="Tools">
     <button id="modeTabWrite" class="active" type="button">Write a Part</button>
     <button id="modeTabScan" type="button">Scan &amp; Transpose</button>
+    <button id="modeTabCoder" type="button">Color Coder</button>
   </nav>
 </header>
 <main>
@@ -374,6 +424,66 @@
       </details>
     </section>
   </div><!-- /scanMode -->
+
+  <div id="coderMode" class="hidden">
+    <section class="card cc-noprint" id="ccControlsCard">
+      <h2>String Part Color Coder &amp; Finger Numberer</h2>
+      <p class="hint" style="margin-top:0;">Load a MusicXML part, pick an instrument, and get
+        noteheads colored by string with first-position finger numbers — ready to print for
+        class. The built-in Twinkle sample loads automatically. Free, and private: your file
+        stays in your browser — nothing is uploaded.</p>
+      <div class="row" style="margin-top:2px">
+        <div class="field">
+          <label for="ccInstrumentSel">Instrument</label>
+          <select id="ccInstrumentSel">
+            <option value="violin" selected>Violin — Treble clef</option>
+            <option value="viola">Viola — Alto clef</option>
+            <option value="cello">Cello — Bass clef (sounds as written, part shifted down an octave)</option>
+            <option value="bass">Double Bass — Bass clef (written an octave above concert pitch)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>String colors (lowest &rarr; highest string)</label>
+          <div class="ccColors" id="ccColorPickers"></div>
+        </div>
+        <div class="field">
+          <label>Presets</label>
+          <button type="button" class="ghost" id="ccBoomBtn">Boomwhacker preset</button>
+        </div>
+        <div class="field">
+          <label>Print</label>
+          <button type="button" class="primary" id="ccPrintBtn">Print / Save PDF</button>
+        </div>
+      </div>
+      <div class="row ccToggles">
+        <label class="ccToggle"><input type="checkbox" id="ccTglColor" checked> Color noteheads by string</label>
+        <label class="ccToggle"><input type="checkbox" id="ccTglFingers" checked> Show finger numbers</label>
+        <label class="ccToggle"><input type="checkbox" id="ccTglNames"> Show note names</label>
+        <label class="ccToggle"><input type="checkbox" id="ccTglOpenOnly"> Highlight open strings only</label>
+        <label class="ccToggle"><input type="checkbox" id="ccTglPlain2"> Plain 2 (2&#9839; / 2&#9837; instead of H2 / L2)</label>
+      </div>
+      <div id="ccDropZone" tabindex="0">
+        Drag &amp; drop a <strong>.musicxml</strong>, <strong>.xml</strong>, or <strong>.mxl</strong> file here, or
+        <label style="text-decoration:underline;cursor:pointer">choose a file <input type="file" id="ccFileInput" accept=".musicxml,.xml,.mxl" hidden></label>.
+        <span class="hint">Your file stays in your browser — nothing is uploaded.</span>
+      </div>
+    </section>
+
+    <p id="ccStatus" role="status">Loading sample&hellip;</p>
+
+    <section class="card" id="ccScoreCard">
+      <div id="ccScoreWrap">
+        <div id="ccScore"></div>
+        <div id="ccOverlayLayer"></div>
+      </div>
+    </section>
+
+    <section id="ccNoteStrip" class="cc-noprint">
+      <h2>Note-by-note check (in playing order)</h2>
+      <div id="ccChips"></div>
+      <p class="hint">This strip mirrors the mapping used on the score above, so you can spot-check any note: colored dot = string, number = finger. &ldquo;!&rdquo; = outside first position for the selected instrument.</p>
+    </section>
+  </div><!-- /coderMode -->
 
   <dialog id="scanLicenseDialog">
     <form method="dialog">
@@ -1528,7 +1638,7 @@ function notesToAbc(result, clef, timeSig) {
 }
 
 /* ---------- score state + ABC helpers (ported from Snap and Transpose) ---------- */
-let currentMode = "write"; // "write" | "scan" — which mode tab is in effect (Build 8)
+let currentMode = "write"; // "write" | "scan" | "coder" — which mode tab is in effect (Builds 8–9)
 let currentAbc = null;     // the ABC exactly as displayed — the single source of truth
 let selectedNote = null;   // { start, end, kind } into currentAbc
 
@@ -3032,17 +3142,23 @@ const scanEls = {
 function setMode(mode) {
   currentMode = mode;
   const scan = mode === "scan";
-  $("modeTabWrite").classList.toggle("active", !scan);
+  const coder = mode === "coder";
+  $("modeTabWrite").classList.toggle("active", mode === "write");
   $("modeTabScan").classList.toggle("active", scan);
-  $("writeMode").classList.toggle("hidden", scan);
+  $("modeTabCoder").classList.toggle("active", coder);
+  $("writeMode").classList.toggle("hidden", mode !== "write");
   $("scanMode").classList.toggle("hidden", !scan);
+  $("coderMode").classList.toggle("hidden", !coder);
   document.body.classList.toggle("mode-scan", scan);
-  document.body.classList.toggle("mode-write", !scan);
+  document.body.classList.toggle("mode-write", mode === "write");
+  document.body.classList.toggle("mode-coder", coder);
   if (scan && !scanInited) scanInit();
+  if (coder && !ccInited) ccInit();
   try { window.scrollTo(0, 0); } catch { /* nicety */ }
 }
 $("modeTabWrite").addEventListener("click", () => setMode("write"));
 $("modeTabScan").addEventListener("click", () => setMode("scan"));
+$("modeTabCoder").addEventListener("click", () => setMode("coder"));
 
 /* ---------- scan selection machinery (Build 7 pattern, scan state) ----------
    A parallel implementation of the Write editor's selection sync, for
@@ -3756,6 +3872,454 @@ function scanInit() {
   scanApplyControls({ selectIdx: -1 });
   scanUpdateNoteTools();
   scanInited = true;
+}
+
+
+/* ---------- Color Coder mode (Build 9) ----------
+   The String Part Color Coder, folded in as the third mode — a
+   parallel cc-prefixed port of files/string-part-color-coder/index.html.
+   Free: no license UI, no badge, no Worker calls. Its two libraries
+   (JSZip + OpenSheetMusicDisplay) are NOT in the page at boot; they
+   are injected the first time this tab is opened (ccEnsureLibs), so
+   Write and Scan startup never pay for them. The mapping core after
+   this state block is the standalone's CORE LOGIC block, verbatim —
+   it encodes settled domain law (per-instrument finger maps, the
+   cello octave shift, double bass fingered in written pitch). */
+let ccInited = false;
+let ccLibState = "idle"; // idle | loading | ready | failed
+let ccCurrentXml = null; // becomes CC_SAMPLE_XML in ccInit
+let ccCurrentName = "Twinkle, Twinkle, Little Star (built-in sample)";
+let ccOsmd = null;
+const CC_DEFAULT_COLORS = ["#D32F2F", "#1565C0", "#2E7D32", "#EF6C00"]; // red, blue, green, orange (low -> high string)
+const CC_BOOMWHACKER_COLORS = ["#E21B23", "#FF7A00", "#FFD400", "#00A651"]; // Boomwhacker-inspired: red, orange, yellow, green
+const CC_LIB_URLS = [
+  "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js",
+  "https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.8.7/build/opensheetmusicdisplay.min.js",
+];
+const ccEls = {
+  instrumentSel: $("ccInstrumentSel"), colorPickers: $("ccColorPickers"),
+  boomBtn: $("ccBoomBtn"), printBtn: $("ccPrintBtn"),
+  tglColor: $("ccTglColor"), tglFingers: $("ccTglFingers"),
+  tglNames: $("ccTglNames"), tglOpenOnly: $("ccTglOpenOnly"),
+  tglPlain2: $("ccTglPlain2"),
+  dropZone: $("ccDropZone"), fileInput: $("ccFileInput"),
+  status: $("ccStatus"), score: $("ccScore"), scoreWrap: $("ccScoreWrap"),
+  overlayLayer: $("ccOverlayLayer"), chips: $("ccChips"),
+};
+
+/* Lazy library loading: the script tags exist only after the first
+   switch to this tab. A failed load is not fatal — ccRender falls
+   back to the standalone's graceful path (status message + the
+   note-by-note chips, which come from the mapping alone). */
+function ccLoadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.addEventListener("load", () => resolve());
+    s.addEventListener("error", () => reject(new Error("failed to load " + src)));
+    document.head.appendChild(s);
+  });
+}
+function ccEnsureLibs() {
+  if (ccLibState !== "idle") return;
+  ccLibState = "loading";
+  Promise.all(CC_LIB_URLS.map(ccLoadScript)).then(
+    () => { ccLibState = "ready"; if (currentMode === "coder") ccRender(); },
+    () => { ccLibState = "failed"; if (currentMode === "coder") ccRender(); }
+  );
+}
+
+// === CORE LOGIC START ===
+const STEP_SEMITONE = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 };
+function midiFromPitch(step, alter, octave){
+  return 12 * (octave + 1) + STEP_SEMITONE[step] + (alter || 0);
+}
+function pitchName(step, alter){
+  return step + (alter === 1 ? "#" : alter === -1 ? "b" : alter === 2 ? "##" : alter === -2 ? "bb" : "");
+}
+// Finger maps: semitone offset above the open string -> finger label.
+// Violin/Viola use the L2/H2 split; cello adds extended fingers (x1/x4);
+// bass uses half/first position (offsets 0,2,4,5 carry the named fingers).
+const FINGER_MAPS = {
+  violin: { 0:"0", 1:"L1", 2:"1", 3:"L2", 4:"H2", 5:"3", 6:"L3", 7:"4" },
+  viola:  { 0:"0", 1:"L1", 2:"1", 3:"L2", 4:"H2", 5:"3", 6:"L3", 7:"4" },
+  cello:  { 0:"0", 1:"x1", 2:"1", 3:"2", 4:"3", 5:"4", 6:"x4" },
+  bass:   { 0:"0", 1:"1", 2:"1", 3:"2", 4:"2", 5:"4" }
+};
+// octaveShift: how far the *written part* is shifted when an instrument is
+// selected, so the same melody sits in that instrument's first position.
+// Violin/viola read it as written; cello down 8va. Double bass is a
+// transposing instrument: it SOUNDS an octave below what is written, so
+// its part is written an octave above concert pitch — down 8va from the
+// sample's concert pitches, NOT down 15ma. Its string pitches below are
+// therefore the WRITTEN pitches of the open strings (E2 A2 D3 G3); the
+// sounding pitches are an octave lower (E1 A1 D2 G2).
+const INSTRUMENTS = {
+  violin: { label:"Violin", clef:{ sign:"G", line:2 }, octaveShift:0,
+            strings:[ {name:"G", midi:55}, {name:"D", midi:62}, {name:"A", midi:69}, {name:"E", midi:76} ] },
+  viola:  { label:"Viola", clef:{ sign:"C", line:3 }, octaveShift:0,
+            strings:[ {name:"C", midi:48}, {name:"G", midi:55}, {name:"D", midi:62}, {name:"A", midi:69} ] },
+  cello:  { label:"Cello", clef:{ sign:"F", line:4 }, octaveShift:-12,
+            strings:[ {name:"C", midi:36}, {name:"G", midi:43}, {name:"D", midi:50}, {name:"A", midi:57} ] },
+  bass:   { label:"Double Bass", clef:{ sign:"F", line:4 }, octaveShift:-12,
+            strings:[ {name:"E", midi:40}, {name:"A", midi:45}, {name:"D", midi:50}, {name:"G", midi:55} ] }
+};
+// Pick the string for a (already octave-shifted) MIDI pitch: among strings
+// whose finger map covers the offset, choose the smallest offset — that
+// prefers open strings, then the lowest finger, which is the standard
+// beginner default (e.g. D4 on violin = open D, not 4th finger on G).
+function mapMidiToString(midi, instrumentKey){
+  const inst = INSTRUMENTS[instrumentKey];
+  const map = FINGER_MAPS[instrumentKey];
+  let best = null;
+  inst.strings.forEach(function(s, idx){
+    const offset = midi - s.midi;
+    if (Object.prototype.hasOwnProperty.call(map, offset)){
+      if (!best || offset < best.offset) best = { stringIndex:idx, stringName:s.name, offset:offset, finger:map[offset] };
+    }
+  });
+  return best; // null = out of first-position range
+}
+// plain2 = true renders L2 as "2b"-style and H2 as "2#"-style (arrows/sharps
+// instead of the L/H letters), per the classroom toggle in the spec.
+function formatFinger(finger, plain2){
+  if (!plain2) return finger;
+  if (finger === "L2") return "2♭";
+  if (finger === "H2") return "2♯";
+  if (finger === "L1") return "1♭";
+  if (finger === "L3") return "3♭";
+  return finger;
+}
+// Parse pitched notes out of MusicXML text, in document order.
+// Regex-based on purpose: identical behaviour in the browser and in a
+// headless check, and robust for the single-part files this tool targets.
+// Chord notes (a <chord/> element) are skipped — beginners' parts are melodic.
+function parseNotesFromXml(xmlText){
+  const notes = [];
+  const noteRe = /<note\b[^>]*>([\s\S]*?)<\/note>/g;
+  let m;
+  while ((m = noteRe.exec(xmlText)) !== null){
+    const body = m[1];
+    if (/<chord\s*\/>/.test(body) || /<rest\s*\/>/.test(body)) continue;
+    const step = (body.match(/<step>([A-G])<\/step>/) || [])[1];
+    if (!step) continue;
+    const octave = parseInt((body.match(/<octave>(\d+)<\/octave>/) || [])[1], 10);
+    const alterRaw = (body.match(/<alter>(-?\d+(?:\.\d+)?)<\/alter>/) || [])[1];
+    const alter = alterRaw === undefined ? 0 : Math.round(parseFloat(alterRaw));
+    notes.push({ step:step, alter:alter, octave:octave, midi:midiFromPitch(step, alter, octave), name:pitchName(step, alter) });
+  }
+  return notes;
+}
+// Full per-note mapping for a score + instrument, applying the octave shift.
+function mapScore(xmlText, instrumentKey, plain2){
+  const inst = INSTRUMENTS[instrumentKey];
+  return parseNotesFromXml(xmlText).map(function(n){
+    const shiftedMidi = n.midi + inst.octaveShift;
+    const hit = mapMidiToString(shiftedMidi, instrumentKey);
+    const shiftedOctave = n.octave + inst.octaveShift / 12;
+    return {
+      name: pitchName(n.step, n.alter), displayName: pitchName(n.step, n.alter) + shiftedOctave,
+      midi: shiftedMidi, stringIndex: hit ? hit.stringIndex : -1,
+      stringName: hit ? hit.stringName : null,
+      finger: hit ? formatFinger(hit.finger, !!plain2) : null,
+      outOfRange: !hit
+    };
+  });
+}
+// === CORE LOGIC END ===
+
+/* ============================================================
+   Built-in sample: "Twinkle, Twinkle, Little Star" — D major,
+   8 measures, 4/4, treble clef, 28 pitched notes.
+   Measure plan (quarter = q, half = h):
+     1: D D A A   2: B B A(h)   3: G G F# F#   4: E E D(h)
+     5: A A G G   6: F# F# E(h) 7: A A G G     8: F# F# D(h)
+   ============================================================ */
+function ccSampleNote(step, alter, octave, type){
+  const alt = alter ? "<alter>" + alter + "</alter>" : "";
+  const dur = type === "half" ? 2 : 1;
+  return "<note><pitch><step>" + step + "</step>" + alt + "<octave>" + octave + "</octave></pitch><duration>" + dur + "</duration><type>" + type + "</type></note>";
+}
+function ccSampleMeasure(num, inner){
+  const attrs = num === 1
+    ? '<attributes><divisions>1</divisions><key><fifths>2</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>' : "";
+  return '<measure number="' + num + '">' + attrs + inner + "</measure>";
+}
+const CC_SAMPLE_XML = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+  '<score-partwise version="3.1"><work><work-title>Twinkle, Twinkle, Little Star</work-title></work>' +
+  '<part-list><score-part id="P1"><part-name>Part</part-name></score-part></part-list>' +
+  '<part id="P1">' +
+  ccSampleMeasure(1, ccSampleNote("D",0,4,"quarter")+ccSampleNote("D",0,4,"quarter")+ccSampleNote("A",0,4,"quarter")+ccSampleNote("A",0,4,"quarter")) +
+  ccSampleMeasure(2, ccSampleNote("B",0,4,"quarter")+ccSampleNote("B",0,4,"quarter")+ccSampleNote("A",0,4,"half")) +
+  ccSampleMeasure(3, ccSampleNote("G",0,4,"quarter")+ccSampleNote("G",0,4,"quarter")+ccSampleNote("F",1,4,"quarter")+ccSampleNote("F",1,4,"quarter")) +
+  ccSampleMeasure(4, ccSampleNote("E",0,4,"quarter")+ccSampleNote("E",0,4,"quarter")+ccSampleNote("D",0,4,"half")) +
+  ccSampleMeasure(5, ccSampleNote("A",0,4,"quarter")+ccSampleNote("A",0,4,"quarter")+ccSampleNote("G",0,4,"quarter")+ccSampleNote("G",0,4,"quarter")) +
+  ccSampleMeasure(6, ccSampleNote("F",1,4,"quarter")+ccSampleNote("F",1,4,"quarter")+ccSampleNote("E",0,4,"half")) +
+  ccSampleMeasure(7, ccSampleNote("A",0,4,"quarter")+ccSampleNote("A",0,4,"quarter")+ccSampleNote("G",0,4,"quarter")+ccSampleNote("G",0,4,"quarter")) +
+  ccSampleMeasure(8, ccSampleNote("F",1,4,"quarter")+ccSampleNote("F",1,4,"quarter")+ccSampleNote("D",0,4,"half")) +
+  "</part></score-partwise>";
+
+/* ============================================================
+   App state + UI (the standalone's, cc-prefixed)
+   ============================================================ */
+function ccState(){
+  return {
+    instrument: ccEls.instrumentSel.value,
+    colors: Array.from(document.querySelectorAll("#ccColorPickers input[type=color]")).map(function(i){ return i.value; }),
+    colorOn: ccEls.tglColor.checked, fingersOn: ccEls.tglFingers.checked,
+    namesOn: ccEls.tglNames.checked, openOnly: ccEls.tglOpenOnly.checked,
+    plain2: ccEls.tglPlain2.checked
+  };
+}
+
+function ccBuildColorPickers(){
+  const inst = INSTRUMENTS[ccEls.instrumentSel.value];
+  const wrap = ccEls.colorPickers; wrap.innerHTML = "";
+  inst.strings.forEach(function(s, i){
+    const d = document.createElement("div"); d.className = "ccColorField";
+    const input = document.createElement("input");
+    input.type = "color"; input.value = CC_DEFAULT_COLORS[i]; input.dataset.index = i;
+    input.addEventListener("input", ccRender);
+    const lab = document.createElement("span"); lab.textContent = s.name + " string";
+    d.appendChild(input); d.appendChild(lab); wrap.appendChild(d);
+  });
+}
+
+// Rewrite the part for the selected instrument: shift every pitch by the
+// instrument's octave shift and swap the clef, so OSMD draws the right clef
+// and the notes sit where that instrument reads them in first position.
+function ccTransformXmlForInstrument(xmlText, instrumentKey){
+  const inst = INSTRUMENTS[instrumentKey];
+  const doc = new DOMParser().parseFromString(xmlText, "text/xml");
+  doc.querySelectorAll("pitch").forEach(function(p){
+    const oct = p.querySelector("octave");
+    if (oct) oct.textContent = String(parseInt(oct.textContent, 10) + inst.octaveShift / 12);
+  });
+  doc.querySelectorAll("clef").forEach(function(c){
+    const sign = c.querySelector("sign"), line = c.querySelector("line");
+    if (sign) sign.textContent = inst.clef.sign;
+    if (line) line.textContent = String(inst.clef.line);
+  });
+  return new XMLSerializer().serializeToString(doc);
+}
+
+// Find the notehead elements in OSMD's SVG, in reading order.
+// OSMD/VexFlow marks noteheads with a vf-notehead group; fall back to
+// stavenote groups, then to small filled paths, if a version changes markup.
+function ccFindNoteheads(svg){
+  let heads = Array.from(svg.querySelectorAll(".vf-notehead"));
+  if (!heads.length) heads = Array.from(svg.querySelectorAll(".vf-stavenote .vf-notehead, g.vf-notehead"));
+  if (!heads.length){
+    heads = Array.from(svg.querySelectorAll("path")).filter(function(p){
+      try { const b = p.getBBox(); return b.width >= 6 && b.width <= 34 && b.height >= 4 && b.height <= 22; } catch(e){ return false; }
+    });
+  }
+  return heads;
+}
+
+// Find the top line of each staff system in the rendered SVG, so finger
+// numbers can sit in a clean row ABOVE THE STAFF (not hugging each note).
+// Method (the standalone's): measure the STAFF LINES themselves — wide,
+// thin, horizontal shapes. Staff lines repeat at the same 5 heights
+// across every measure of a system: cluster all line heights, then
+// group each run of close lines into one system and take its highest.
+function ccFindStaveTops(svg, wrapRect){
+  const lineTops = [];
+  Array.from(svg.querySelectorAll("path, line, rect")).forEach(function(el){
+    const r = el.getBoundingClientRect && el.getBoundingClientRect();
+    if (r && r.width > 80 && r.height <= 2.5) lineTops.push(r.top - wrapRect.top);
+  });
+  lineTops.sort(function(a,b){ return a-b; });
+  // Collapse the same line drawn once per measure into one distinct height.
+  const distinct = [];
+  lineTops.forEach(function(t){
+    if (!distinct.length || t - distinct[distinct.length-1] > 4) distinct.push(t);
+  });
+  // Group distinct heights into systems: lines within a staff sit ~10px
+  // apart; a gap over 30px starts the next system down the page.
+  const tops = [];
+  let group = [];
+  function flush(){
+    if (group.length >= 3) tops.push(group[0]); // a real staff has 5 lines
+    group = [];
+  }
+  distinct.forEach(function(t){
+    if (group.length && t - group[group.length-1] > 30) flush();
+    group.push(t);
+  });
+  flush();
+  if (tops.length) return tops;
+  // Last resort: stave group boxes.
+  const fallback = [];
+  Array.from(svg.querySelectorAll(".vf-stave")).forEach(function(el){
+    const r = el.getBoundingClientRect();
+    if (r && r.height) fallback.push(r.top - wrapRect.top);
+  });
+  fallback.sort(function(a,b){ return a-b; });
+  return fallback.filter(function(t, i){ return i === 0 || t - fallback[i-1] > 15; });
+}
+
+// The y (relative to the score wrapper) where this note's finger number
+// goes: just above the top line of the staff system the note belongs to.
+function ccFingerRowY(staveTops, noteTop, noteBottom){
+  for (let i = 0; i < staveTops.length; i++){
+    const top = staveTops[i];
+    const nextTop = i + 1 < staveTops.length ? staveTops[i+1] : Infinity;
+    if (noteBottom >= top - 45 && noteTop < nextTop - 20) return top - 30;
+  }
+  if (staveTops.length){
+    // Nearest staff above the note, else the first staff.
+    let best = staveTops[0];
+    staveTops.forEach(function(t){ if (t <= noteTop + 45) best = t; });
+    return best - 30;
+  }
+  return noteTop - 38; // no staff detected: well above the note itself
+}
+
+function ccApplyOverlays(mapped, st){
+  const wrap = ccEls.scoreWrap, layer = ccEls.overlayLayer, svg = ccEls.score.querySelector("svg");
+  layer.innerHTML = "";
+  if (!svg) { ccUpdateStatus(mapped, st, 0); ccRenderChips(mapped, st); return; }
+  const heads = ccFindNoteheads(svg);
+  const wrapRect = wrap.getBoundingClientRect();
+  const staveTops = ccFindStaveTops(svg, wrapRect);
+  const count = Math.min(heads.length, mapped.length);
+  for (let i = 0; i < count; i++){
+    const note = mapped[i], el = heads[i];
+    const r = (el.getBoundingClientRect ? el.getBoundingClientRect() : null);
+    if (!r || !r.width) continue;
+    const cx = r.left - wrapRect.left + r.width / 2, top = r.top - wrapRect.top, bottom = top + r.height;
+    // Color the notehead itself (and dim non-open notes in open-only mode).
+    if (st.colorOn && !note.outOfRange){
+      const targets = el.querySelectorAll ? (el.querySelectorAll("path, ellipse").length ? el.querySelectorAll("path, ellipse") : [el]) : [el];
+      targets.forEach(function(t){ t.setAttribute("fill", st.colors[note.stringIndex]); t.setAttribute("stroke", st.colors[note.stringIndex]); });
+      if (st.openOnly) el.style.opacity = note.finger === "0" ? "1" : "0.3";
+    }
+    if (st.openOnly && !note.outOfRange && note.finger === "0"){
+      const halo = document.createElement("div"); halo.className = "ccOpenHalo";
+      halo.style.left = cx + "px"; halo.style.top = (top + r.height / 2) + "px";
+      halo.style.width = (r.width + 10) + "px"; halo.style.height = (r.height + 10) + "px";
+      layer.appendChild(halo);
+    }
+    // Finger numbers (and out-of-range "!") go in a row above the staff
+    // for this note's system — same height for every note on that staff.
+    const rowY = ccFingerRowY(staveTops, top, bottom);
+    if (note.outOfRange){
+      const b = document.createElement("div"); b.className = "ccOorLabel"; b.textContent = "!";
+      b.title = note.displayName + " is outside first position for " + INSTRUMENTS[st.instrument].label;
+      b.style.left = cx + "px"; b.style.top = rowY + "px"; layer.appendChild(b);
+    } else if (st.fingersOn){
+      const f = document.createElement("div"); f.className = "ccFingerLabel"; f.textContent = note.finger;
+      f.style.color = st.colors[note.stringIndex];
+      f.style.left = cx + "px"; f.style.top = rowY + "px"; layer.appendChild(f);
+    }
+    if (st.namesOn){
+      const n = document.createElement("div"); n.className = "ccNameLabel"; n.textContent = note.name;
+      n.style.left = cx + "px"; n.style.top = (bottom + 4) + "px"; layer.appendChild(n);
+    }
+  }
+  ccUpdateStatus(mapped, st, count);
+  ccRenderChips(mapped, st);
+}
+
+function ccUpdateStatus(mapped, st, matched){
+  const oor = mapped.filter(function(n){ return n.outOfRange; });
+  let html = ccCurrentName + " &middot; " + INSTRUMENTS[st.instrument].label + " &middot; " + mapped.length + " notes &middot; " +
+    "matched " + matched + " notehead" + (matched === 1 ? "" : "s") + " in the score &middot; finger numbers in a row above the staff; bass written an octave above concert pitch.";
+  if (oor.length) html += ' <span class="warn">' + oor.length + " out of first-position range: " +
+    oor.map(function(n){ return n.displayName; }).join(", ") + " (marked !).</span>";
+  ccEls.status.innerHTML = html;
+}
+
+function ccRenderChips(mapped, st){
+  const box = ccEls.chips; box.innerHTML = "";
+  mapped.forEach(function(n){
+    const c = document.createElement("span"); c.className = "ccChip" + (n.outOfRange ? " oor" : "");
+    if (n.outOfRange){ c.textContent = n.displayName + " !"; }
+    else {
+      const dot = document.createElement("span"); dot.className = "ccDot"; dot.style.background = st.colors[n.stringIndex];
+      c.appendChild(dot);
+      c.appendChild(document.createTextNode(n.displayName + " · " + n.stringName + " string · finger " + n.finger));
+    }
+    box.appendChild(c);
+  });
+}
+
+async function ccRender(){
+  const st = ccState();
+  const mapped = mapScore(ccCurrentXml, st.instrument, st.plain2);
+  if (ccLibState === "idle" || ccLibState === "loading") {
+    // Libraries still on their way in: the mapping (and so the chips)
+    // already works — only the engraved score waits for OSMD.
+    ccEls.status.textContent = ccCurrentName + " · loading the notation library…";
+    ccRenderChips(mapped, st);
+    return;
+  }
+  try {
+    if (!window.opensheetmusicdisplay) throw new Error("OSMD library did not load (check your connection).");
+    if (!ccOsmd) ccOsmd = new window.opensheetmusicdisplay.OpenSheetMusicDisplay(ccEls.score, { autoResize:false, backend:"svg" });
+    ccOsmd.clear();
+    await ccOsmd.load(ccTransformXmlForInstrument(ccCurrentXml, st.instrument));
+    ccOsmd.render();
+    // OSMD/VexFlow finishes laying out asynchronously in some versions;
+    // a short delay lets getBoundingClientRect report real notehead spots.
+    setTimeout(function(){ ccApplyOverlays(mapped, ccState()); }, 60);
+  } catch (err) {
+    ccEls.status.innerHTML = '<span class="warn">Could not render the score: ' + err.message + '</span> The note-by-note check below still shows the mapping.';
+    ccRenderChips(mapped, st);
+  }
+}
+
+/* ---------- File loading (.musicxml / .xml / .mxl) ---------- */
+async function ccLoadFile(file){
+  try {
+    let text;
+    if (/\.mxl$/i.test(file.name)){
+      if (!window.JSZip) throw new Error("JSZip did not load, so .mxl cannot be unpacked.");
+      const zip = await window.JSZip.loadAsync(file);
+      let entry = null;
+      const container = zip.file("META-INF/container.xml");
+      if (container){
+        const ctext = await container.async("text");
+        const m = ctext.match(/full-path="([^"]+\.xml)"/);
+        if (m) entry = zip.file(m[1]);
+      }
+      if (!entry) entry = Object.values(zip.files).find(function(f){ return /\.xml$/i.test(f.name) && !/container\.xml$/i.test(f.name); });
+      if (!entry) throw new Error("No MusicXML file found inside that .mxl.");
+      text = await entry.async("text");
+    } else {
+      text = await file.text();
+    }
+    if (!/<score-partwise/.test(text)) throw new Error("That file does not look like MusicXML.");
+    ccCurrentXml = text; ccCurrentName = file.name;
+    ccRender();
+  } catch (err) {
+    ccEls.status.innerHTML = '<span class="warn">Could not load ' + file.name + ": " + err.message + "</span>";
+  }
+}
+
+/* ---------- Color Coder init (lazy: first time the tab is opened, so
+   the mode's libraries and pickers are never built against a hidden
+   panel, and Write/Scan startup is untouched) ---------- */
+function ccInit() {
+  ccCurrentXml = CC_SAMPLE_XML;
+  ccBuildColorPickers();
+  ccEls.instrumentSel.addEventListener("change", function(){ ccBuildColorPickers(); ccRender(); });
+  ["tglColor","tglFingers","tglNames","tglOpenOnly","tglPlain2"].forEach(function(k){ ccEls[k].addEventListener("change", ccRender); });
+  ccEls.boomBtn.addEventListener("click", function(){
+    document.querySelectorAll("#ccColorPickers input[type=color]").forEach(function(i, idx){ i.value = CC_BOOMWHACKER_COLORS[idx]; });
+    ccRender();
+  });
+  ccEls.printBtn.addEventListener("click", function(){ window.print(); });
+  ccEls.fileInput.addEventListener("change", function(e){ if (e.target.files[0]) ccLoadFile(e.target.files[0]); });
+  const dz = ccEls.dropZone;
+  ["dragenter","dragover"].forEach(function(ev){ dz.addEventListener(ev, function(e){ e.preventDefault(); dz.classList.add("over"); }); });
+  ["dragleave","drop"].forEach(function(ev){ dz.addEventListener(ev, function(e){ e.preventDefault(); dz.classList.remove("over"); }); });
+  dz.addEventListener("drop", function(e){ const f = e.dataTransfer.files[0]; if (f) ccLoadFile(f); });
+  window.addEventListener("resize", function(){ if (currentMode === "coder") ccRender(); });
+  ccEnsureLibs();
+  ccRender();
+  ccInited = true;
 }
 
 updateNoteTools(); // note tools start greyed out, until a note is selected
